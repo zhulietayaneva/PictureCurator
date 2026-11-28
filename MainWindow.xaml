@@ -4,34 +4,49 @@
         xmlns:c="clr-namespace:PictureCurator.Controls"
         xmlns:core="clr-namespace:PictureCurator.Core"
         xmlns:local="clr-namespace:PictureCurator"
-        Title="Picture Curator" Width="1400" Height="900" MinWidth="760" MinHeight="480"
-        Background="{StaticResource ChromeBrush}" Foreground="{StaticResource TextBrush}"
+        Title="Picture Curator" Width="1400" Height="900" MinWidth="820" MinHeight="500"
+        Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}"
         FontFamily="{StaticResource UiFont}" FontSize="12.5"
         UseLayoutRounding="True" AllowDrop="True" Icon="Assets/app.ico"
         TextOptions.TextFormattingMode="Display">
 
+    <!-- The app draws its own title bar (row 0); WindowChrome keeps native resize, snap and drag. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0"
+                      CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
     <Window.Resources>
-        <!-- filmstrip cell -->
+        <c:ThumbWidthConverter x:Key="ThumbWidth" />
+
+        <!-- filmstrip cell: thumbnail at its own aspect ratio, accent ring on the current photo -->
         <Style x:Key="FilmItem" TargetType="ListBoxItem">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Cell" Width="100" Height="74" Margin="2,3" CornerRadius="3"
-                                BorderThickness="2" BorderBrush="Transparent" Background="#FF101010" Cursor="Hand">
-                            <Grid>
-                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" Margin="1"
-                                       RenderOptions.BitmapScalingMode="HighQuality" />
-                                <Border x:Name="Shade" Background="#55000000" CornerRadius="2" />
-                            </Grid>
+                        <Border x:Name="Ring" Margin="2,0" Padding="2" CornerRadius="8" BorderThickness="2"
+                                BorderBrush="Transparent" Background="Transparent" Cursor="Hand"
+                                ToolTip="{Binding FileName}">
+                            <Border x:Name="Cell" Height="64" CornerRadius="5" Opacity="0.6"
+                                    Width="{Binding Thumbnail, Converter={StaticResource ThumbWidth}, ConverterParameter=64}"
+                                    Background="#FF0E0E0F">
+                                <Border CornerRadius="5">
+                                    <Border.Background>
+                                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"
+                                                    RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border.Background>
+                                </Border>
+                            </Border>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Shade" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="Cell" Property="Opacity" Value="0.92" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Cell" Property="BorderBrush" Value="#FFE8E8E8" />
-                                <Setter TargetName="Shade" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Cell" Property="Opacity" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -39,86 +54,129 @@
             </Setter>
         </Style>
 
-        <Style x:Key="CounterText" TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="Margin" Value="0,0,14,0" />
+        <!-- grid row: no selection visuals of its own, the cells show which photo is current -->
+        <Style x:Key="GridRowItem" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
-        <Style x:Key="KeyHint" TargetType="TextBlock">
+        <Style x:Key="SectionLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource FaintTextBrush}" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+
+        <!-- info panel rows -->
+        <DataTemplate x:Key="InfoRow">
+            <Grid Margin="0,3">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="100" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Key}" Foreground="{StaticResource DimTextBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
+        <Style x:Key="Tile" TargetType="Border">
+            <Setter Property="Background" Value="#FF212225" />
+            <Setter Property="Padding" Value="0,8,0,7" />
+        </Style>
+        <Style x:Key="TileValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="TileLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9.5" />
+            <Setter Property="Foreground" Value="#FF7D7F85" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,1,0,0" />
+        </Style>
+
+        <Style x:Key="TallyDot" TargetType="Rectangle">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="RadiusX" Value="2" />
+            <Setter Property="RadiusY" Value="2" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,6,0" />
         </Style>
     </Window.Resources>
 
     <Grid x:Name="Root">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ======================================================== top bar -->
-        <Border x:Name="TopBar" Grid.Row="0" Height="40" Background="{StaticResource ChromeBrush}"
-                BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
-            <Grid Margin="6,0">
+        <!-- ======================================================== title bar -->
+        <Border x:Name="TopBar" Grid.Row="0" Height="44" Background="{StaticResource ChromeBrush}">
+            <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton x:Name="SidebarToggle" Style="{StaticResource IconButton}" Content="&#xE90C;"
-                                  Click="SidebarToggle_Click" ToolTip="Show / hide folders (F7)" />
-                    <Button Style="{StaticResource FlatButton}" Click="OpenFolder_Click" ToolTip="Open folder (Ctrl+O)">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE838;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" />
-                            <TextBlock Text="Open" Margin="7,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <TextBlock x:Name="FolderText" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center"
-                               Margin="8,0,0,0" MaxWidth="380" TextTrimming="CharacterEllipsis" />
-                    <Border x:Name="ReviewTag" Visibility="Collapsed" Margin="10,0,0,0" Padding="7,2" CornerRadius="3"
-                            Background="#FF2F3A45" VerticalAlignment="Center">
+                <DockPanel Margin="14,0,16,0" VerticalAlignment="Center" LastChildFill="True">
+                    <Image DockPanel.Dock="Left" Source="Assets/app.ico" Width="16" Height="16" Margin="0,0,10,0"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <ToggleButton x:Name="SidebarToggle" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE90C;"
+                                  WindowChrome.IsHitTestVisibleInChrome="True"
+                                  Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed" ToolTip="Show / hide folders (F7)" />
+                    <Button x:Name="OpenButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE838;" Margin="2,0,8,0"
+                            WindowChrome.IsHitTestVisibleInChrome="True"
+                            Click="OpenFolder_Click" ToolTip="Open folder (Ctrl+O)" />
+                    <Border x:Name="ReviewTag" DockPanel.Dock="Right" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,3" CornerRadius="6"
+                            Background="{StaticResource CurrentRowBrush}" VerticalAlignment="Center">
                         <TextBlock x:Name="ReviewText" FontSize="11.5" Foreground="{StaticResource TextBrush}" />
                     </Border>
+                    <TextBlock x:Name="FolderText" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="FileNameText" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                    <TextBlock x:Name="PositionText" Foreground="{StaticResource DimTextBrush}" Margin="10,0,0,0" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,0">
-                    <TextBlock x:Name="FileNameText" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="420" />
-                    <TextBlock x:Name="PositionText" Foreground="{StaticResource DimTextBrush}" Margin="12,0,0,0" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Margin="0,0,10,0" ToolTip="Photos in the Selection folder">
-                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource SelectBrush}" VerticalAlignment="Center" FontSize="12" />
-                        <TextBlock x:Name="SelCountText" Text="0" Style="{StaticResource CounterText}" Margin="6,0,2,0" />
-                        <TextBlock Text="selected" Style="{StaticResource CounterText}" Foreground="{StaticResource DimTextBrush}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,10,0" ToolTip="Photos in the Rejected folder">
-                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource RejectBrush}" VerticalAlignment="Center" FontSize="12" />
-                        <TextBlock x:Name="RejCountText" Text="0" Style="{StaticResource CounterText}" Margin="6,0,2,0" />
-                        <TextBlock Text="rejected" Style="{StaticResource CounterText}" Foreground="{StaticResource DimTextBrush}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,8,0" ToolTip="Photos still in this folder">
-                        <TextBlock x:Name="RemainingCountText" Text="0" Style="{StaticResource CounterText}" Margin="0,0,2,0" />
-                        <TextBlock Text="remaining" Style="{StaticResource CounterText}" Foreground="{StaticResource DimTextBrush}" />
-                    </StackPanel>
-                    <Rectangle Width="1" Height="18" Fill="{StaticResource LineBrush}" Margin="2,0,6,0" />
-                    <ToggleButton x:Name="InfoToggle" Style="{StaticResource IconButton}" Content="&#xE946;" Click="InfoToggle_Click" ToolTip="Info / EXIF (I)" />
-                    <ToggleButton x:Name="FilmstripToggle" Style="{StaticResource IconButton}" Content="&#xE90E;" Click="FilmstripToggle_Click" ToolTip="Filmstrip (F6)" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click" ToolTip="Settings (Ctrl+,)" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE740;" Click="Fullscreen_Click" ToolTip="Fullscreen (F / F11)" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ToggleButton x:Name="GridToggle" Style="{StaticResource IconButton}" Content="&#xE80A;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
+                                  WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Grid view (G)" Margin="0,0,2,0" />
+                    <ToggleButton x:Name="InfoToggle" Style="{StaticResource IconButton}" Content="&#xE946;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
+                                  WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Info / EXIF (I)" />
+                    <ToggleButton x:Name="FilmstripToggle" Style="{StaticResource IconButton}" Content="&#xE90E;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
+                                  WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Filmstrip (F6)" Margin="2,0" />
+                    <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Content="&#xE713;" Click="Settings_Click"
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Settings (Ctrl+,)" />
+                    <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" Click="Fullscreen_Click" Margin="2,0,0,0"
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Fullscreen (F / F11)" />
+                    <Rectangle Width="1" Height="18" Fill="#FF333338" Margin="10,0,4,0" VerticalAlignment="Center" />
+                    <Button x:Name="MinButton" Style="{StaticResource CaptionButton}" Content="&#xE921;" Click="Minimize_Click"
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Minimize" />
+                    <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Content="&#xE922;" Click="Maximize_Click"
+                            WindowChrome.IsHitTestVisibleInChrome="True" />
+                    <Button x:Name="CloseButton" Style="{StaticResource CloseCaptionButton}" Content="&#xE8BB;" Click="Close_Click"
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Close" />
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- ======================================================== main area -->
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarColumn" Width="250" />
                 <ColumnDefinition Width="Auto" />
@@ -128,138 +186,360 @@
 
             <!-- folders -->
             <Border x:Name="Sidebar" Background="{StaticResource PanelBrush}">
-                <TreeView x:Name="FolderTree" Background="Transparent" BorderThickness="0" Padding="4,6,0,6"
+                <TreeView x:Name="FolderTree" Background="Transparent" BorderThickness="0" Padding="6,8,0,8"
                           SelectedItemChanged="FolderTree_SelectedItemChanged"
                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                           VirtualizingPanel.IsVirtualizing="True">
                     <TreeView.Resources>
                         <HierarchicalDataTemplate DataType="{x:Type local:FolderNode}" ItemsSource="{Binding Children}">
-                            <StackPanel Orientation="Horizontal" ToolTip="{Binding Path}" Background="Transparent">
+                            <Grid ToolTip="{Binding Path}" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                           Foreground="{Binding GlyphBrush}" VerticalAlignment="Center" Margin="0,0,7,0"
+                                           Foreground="{Binding GlyphBrush}" VerticalAlignment="Center" Margin="0,0,8,0"
                                            Visibility="{Binding GlyphVisibility}" />
-                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            Foreground="{Binding TextBrush}" FontSize="{Binding FontSize}" FontWeight="{Binding Weight}" />
-                            </StackPanel>
+                                <Border Grid.Column="2" Visibility="{Binding CountVisibility}" Background="{Binding CountBackground}"
+                                        CornerRadius="9" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CountText}" Foreground="{Binding CountBrush}" FontSize="11" FontWeight="SemiBold" />
+                                </Border>
+                            </Grid>
                         </HierarchicalDataTemplate>
                     </TreeView.Resources>
                 </TreeView>
             </Border>
-            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="4" ResizeBehavior="PreviousAndNext"
-                          Background="{StaticResource ViewerBrush}" Focusable="False" DragCompleted="SidebarSplitter_DragCompleted" />
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="5" ResizeBehavior="PreviousAndNext"
+                          Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0"
+                          Focusable="False" DragCompleted="SidebarSplitter_DragCompleted" />
 
             <!-- viewer -->
-            <Grid x:Name="ViewerHost" Grid.Column="2" Background="{StaticResource ViewerBrush}" ClipToBounds="True">
-                <c:ZoomViewer x:Name="Viewer" Margin="6" />
+            <Grid x:Name="ViewerHost" Grid.Column="2" Background="{StaticResource ViewerBrush}" ClipToBounds="True"
+                  MouseMove="ViewerHost_MouseMove">
+                <c:ZoomViewer x:Name="Viewer" Margin="8" />
 
                 <Border x:Name="RenderingBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                        Margin="14" Padding="9,4" CornerRadius="4" Background="#CC1E1E1E" IsHitTestVisible="False">
-                    <TextBlock Text="Rendering full-resolution image…" Foreground="{StaticResource DimTextBrush}" FontSize="11.5" />
-                </Border>
-
-                <Border x:Name="Toast" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
-                        Padding="16,9" CornerRadius="6" Background="#EE242424" BorderBrush="#FF3A3A3A" BorderThickness="1"
-                        IsHitTestVisible="False">
+                        Margin="14" Padding="10,5" CornerRadius="8" Background="#E61E1F22" BorderBrush="{StaticResource OverlayLineBrush}"
+                        BorderThickness="1" IsHitTestVisible="False">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="ToastIcon" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,9,0" />
-                        <TextBlock x:Name="ToastText" FontSize="13" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ToastSub" FontSize="12" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        <TextBlock Text="&#xE895;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{StaticResource AccentBrush}"
+                                   VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Text="Rendering full resolution…" Foreground="{StaticResource DimTextBrush}" FontSize="11.5" />
                     </StackPanel>
                 </Border>
 
-                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="44" HorizontalAlignment="Center"
-                               Foreground="{StaticResource FaintTextBrush}" />
-                    <TextBlock Text="Open a folder of photos to start culling" FontSize="16" Margin="0,16,0,0" HorizontalAlignment="Center" />
-                    <TextBlock Text="or drag a folder onto this window" Foreground="{StaticResource DimTextBrush}" Margin="0,6,0,18" HorizontalAlignment="Center" />
-                    <Button Style="{StaticResource PillButton}" Content="Open folder…" HorizontalAlignment="Center" Click="OpenFolder_Click" />
-                </StackPanel>
+                <!-- zoom: Fit | 100% | − nn% + -->
+                <Border x:Name="ZoomPill" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="14" Padding="3"
+                        CornerRadius="9" Background="#E61E1F22" BorderBrush="{StaticResource OverlayLineBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="FitToggle" Style="{StaticResource SegmentButton}" Content="Fit" Click="Fit_Click"
+                                      ToolTip="Fit to screen (Z toggles)" />
+                        <ToggleButton x:Name="ActualToggle" Style="{StaticResource SegmentButton}" Content="100%" Click="Zoom100_Click"
+                                      ToolTip="Actual pixels (Z toggles)" />
+                        <Rectangle Width="1" Height="16" Fill="#1AFFFFFF" Margin="4,0" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource IconButton}" Width="28" Height="26" FontSize="11" Content="&#xE738;"
+                                Click="ZoomOut_Click" ToolTip="Zoom out (Ctrl+-)" />
+                        <TextBlock x:Name="ZoomText" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" MinWidth="40"
+                                   TextAlignment="Center" FontSize="12" />
+                        <Button Style="{StaticResource IconButton}" Width="28" Height="26" FontSize="11" Content="&#xE710;"
+                                Click="ZoomIn_Click" ToolTip="Zoom in (Ctrl+=)" />
+                    </StackPanel>
+                </Border>
+
+                <!-- grid view: rows of thumbnails (rows keep it virtualized); covers the loupe, its badge and zoom pill -->
+                <Grid x:Name="GridHost" Visibility="Collapsed" Background="{StaticResource ViewerBrush}">
+                    <ListBox x:Name="PhotoGrid" Background="Transparent" BorderThickness="0" Padding="10,10,2,10"
+                             ItemContainerStyle="{StaticResource GridRowItem}" Focusable="False"
+                             SizeChanged="PhotoGrid_SizeChanged"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible"
+                             ScrollViewer.CanContentScroll="True"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="Cell" Padding="4" Background="Transparent" Cursor="Hand" ToolTip="{Binding Path}"
+                                                    Width="{Binding DataContext.CellWidth, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                    Height="{Binding DataContext.CellHeight, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                    MouseLeftButtonDown="GridCell_MouseLeftButtonDown">
+                                                <Border x:Name="Ring" CornerRadius="8" BorderThickness="2" BorderBrush="Transparent"
+                                                        Background="#FF1A1B1D" Padding="6,6,6,4">
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" FontSize="11.5" Margin="2,5,2,0"
+                                                                   Foreground="{StaticResource DimTextBrush}" TextTrimming="CharacterEllipsis"
+                                                                   HorizontalAlignment="Center" />
+                                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    </DockPanel>
+                                                </Border>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="Cell" Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Ring" Property="Background" Value="#FF242528" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                    <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                                    <Setter TargetName="Ring" Property="Background" Value="#FF22303C" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="GridEmptyText" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{StaticResource DimTextBrush}" FontSize="14" TextAlignment="Center" />
+                </Grid>
+
+                <!-- feedback after a move -->
+                <Border x:Name="Toast" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"
+                        Padding="8,8,12,8" CornerRadius="12" Background="{StaticResource OverlayBrush}"
+                        BorderBrush="{StaticResource OverlayLineBrush}" BorderThickness="1" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.55" Color="Black" Direction="270" />
+                    </Border.Effect>
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="ToastIconTile" Width="28" Height="28" CornerRadius="8" Margin="0,0,12,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="ToastIcon" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="ToastText" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ToastSub" FontSize="12" Foreground="#FF9A9CA2" Margin="0,1,0,0" />
+                        </StackPanel>
+                        <StackPanel x:Name="ToastUndo" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Rectangle Width="1" Fill="{StaticResource OverlayLineBrush}" Margin="14,0,12,0" Height="28" />
+                            <ItemsControl x:Name="ToastUndoCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Undo" FontSize="12" Foreground="#FFC9CACE" VerticalAlignment="Center" Margin="4,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- fullscreen bar: appears when the mouse moves -->
+                <Grid x:Name="Hud" VerticalAlignment="Bottom" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
+                    <Grid.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#00000000" Offset="0" />
+                            <GradientStop Color="#B0000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Grid.Background>
+                    <DockPanel Margin="24,48,24,20">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <ItemsControl x:Name="HudEscCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Exit" Foreground="#FFB0B2B7" FontSize="12" VerticalAlignment="Center" Margin="3,0,0,0" />
+                        </StackPanel>
+                        <Border DockPanel.Dock="Right" Padding="5" CornerRadius="10" Background="#CC1E1F22"
+                                BorderBrush="#1AFFFFFF" BorderThickness="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="HudReject" Style="{StaticResource FlatButton}" Height="28" Padding="8,0" Click="Reject_Click" Foreground="#FFFFD9D6">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ItemsControl x:Name="HudRejectCaps" Style="{StaticResource KeyCaps}" />
+                                        <TextBlock Text="Reject" Margin="3,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="HudSkip" Style="{StaticResource FlatButton}" Height="28" Padding="8,0" Margin="4,0" Click="Skip_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ItemsControl x:Name="HudSkipCaps" Style="{StaticResource KeyCaps}" />
+                                        <TextBlock Text="Skip" Margin="3,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="HudSelect" Style="{StaticResource AccentButton}" Height="28" MinWidth="0" Padding="8,0" Click="Select_Click"
+                                        Background="{StaticResource SelectBrush}" Foreground="{StaticResource OnSelectBrush}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <ItemsControl x:Name="HudSelectCaps" Style="{StaticResource KeyCapsOnFill}" Foreground="{StaticResource OnSelectBrush}" />
+                                        <TextBlock Text="Select" Margin="3,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="HudFileText" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="HudSubText" FontSize="12" Foreground="#FFB0B2B7" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Grid>
+
+                <!-- first launch -->
+                <Grid x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Width="460">
+                    <Rectangle RadiusX="16" RadiusY="16" Stroke="#FF3A3C42" StrokeThickness="1.5" StrokeDashArray="4 3"
+                               Fill="#FF17181A" />
+                    <StackPanel Margin="32,32,32,26">
+                        <Border Width="56" Height="56" CornerRadius="14" Background="{StaticResource AccentSoftBrush}" HorizontalAlignment="Center">
+                            <TextBlock Text="&#xEB9F;" FontFamily="{StaticResource IconFont}" FontSize="26" Foreground="{StaticResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="Drop a folder of photos here" FontSize="17" FontWeight="SemiBold" Margin="0,16,0,0" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="EmptyHint" Foreground="{StaticResource DimTextBrush}" Margin="0,6,0,18" TextWrapping="Wrap"
+                                   TextAlignment="Center" HorizontalAlignment="Center" />
+                        <Button Style="{StaticResource AccentButton}" Height="36" Padding="16,0,12,0" HorizontalAlignment="Center" Click="OpenFolder_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Open folder…" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <ItemsControl x:Name="EmptyOpenCaps" Style="{StaticResource KeyCapsOnFill}" Foreground="{StaticResource OnAccentBrush}" />
+                            </StackPanel>
+                        </Button>
+                        <Rectangle Height="1" Fill="#FF2A2B2F" Margin="0,22,0,14" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" TextBlock.Foreground="{StaticResource DimTextBrush}" TextBlock.FontSize="12">
+                            <ItemsControl x:Name="EmptySelectCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Select" VerticalAlignment="Center" Margin="3,0,16,0" />
+                            <ItemsControl x:Name="EmptyRejectCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Reject" VerticalAlignment="Center" Margin="3,0,16,0" />
+                            <ItemsControl x:Name="EmptySkipCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Skip" VerticalAlignment="Center" Margin="3,0,16,0" />
+                            <ItemsControl x:Name="EmptyUndoCaps" Style="{StaticResource KeyCaps}" />
+                            <TextBlock Text="Undo" VerticalAlignment="Center" Margin="3,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
             <!-- info / EXIF -->
-            <Border x:Name="InfoPanel" Grid.Column="3" Width="270" Background="{StaticResource PanelBrush}" Visibility="Collapsed"
+            <Border x:Name="InfoPanel" Grid.Column="3" Width="280" Background="{StaticResource PanelBrush}" Visibility="Collapsed"
                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="INFO" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource FaintTextBrush}"
-                               Margin="16,14,0,8" />
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <ItemsControl x:Name="InfoList" Margin="16,0,12,16">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,0,0,9">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="100" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Key}" Foreground="{StaticResource DimTextBrush}" FontSize="12" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" FontSize="12.5" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel Margin="16,16,14,16">
+                        <Border x:Name="InfoTiles" CornerRadius="8" Background="#FF2A2B2F" Padding="1" Margin="0,0,0,16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource Tile}" CornerRadius="7,0,0,7" Margin="0,0,1,0">
+                                    <StackPanel><TextBlock x:Name="TileFocal" Style="{StaticResource TileValue}" /><TextBlock Text="FOCAL" Style="{StaticResource TileLabel}" /></StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Style="{StaticResource Tile}" Margin="0,0,1,0">
+                                    <StackPanel><TextBlock x:Name="TileAperture" Style="{StaticResource TileValue}" /><TextBlock Text="APERTURE" Style="{StaticResource TileLabel}" /></StackPanel>
+                                </Border>
+                                <Border Grid.Column="2" Style="{StaticResource Tile}" Margin="0,0,1,0">
+                                    <StackPanel><TextBlock x:Name="TileShutter" Style="{StaticResource TileValue}" /><TextBlock Text="SHUTTER" Style="{StaticResource TileLabel}" /></StackPanel>
+                                </Border>
+                                <Border Grid.Column="3" Style="{StaticResource Tile}" CornerRadius="0,7,7,0">
+                                    <StackPanel><TextBlock x:Name="TileIso" Style="{StaticResource TileValue}" /><TextBlock Text="ISO" Style="{StaticResource TileLabel}" /></StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel x:Name="CameraBlock" Margin="0,0,0,16">
+                            <TextBlock x:Name="CameraText" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="LensText" Foreground="{StaticResource DimTextBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,1,0,0" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="CaptureGroup" Margin="0,0,0,14">
+                            <TextBlock Text="CAPTURE" Style="{StaticResource SectionLabel}" />
+                            <ItemsControl x:Name="CaptureList" ItemTemplate="{StaticResource InfoRow}" Focusable="False" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="FileGroup" Margin="0,0,0,14">
+                            <TextBlock Text="FILE" Style="{StaticResource SectionLabel}" />
+                            <ItemsControl x:Name="FileList" ItemTemplate="{StaticResource InfoRow}" Focusable="False" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="MovesGroup">
+                            <TextBlock Text="MOVES WITH THIS PHOTO" Style="{StaticResource SectionLabel}" />
+                            <ItemsControl x:Name="MovesList" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="5" Background="{StaticResource RaisedBrush}" Padding="7,2" Margin="0,0,4,4">
+                                            <TextBlock Text="{Binding}" FontSize="11.5" Foreground="#FFD3D4D7" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
 
-        <!-- ======================================================== action bar -->
-        <Border x:Name="ActionBar" Grid.Row="2" Height="46" Background="{StaticResource ChromeBrush}"
+        <!-- ======================================================== decision bar -->
+        <Border x:Name="ActionBar" Grid.Row="3" Height="60" Background="{StaticResource ChromeBrush}"
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
-            <Grid Margin="8,0">
+            <Grid Margin="12,0,16,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="UndoButton" Style="{StaticResource FlatButton}" Click="Undo_Click" ToolTip="Undo last move (Ctrl+Z)">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" />
-                            <TextBlock Text="Undo" Margin="7,0,0,0" VerticalAlignment="Center" />
-                            <TextBlock x:Name="UndoHint" Text="Ctrl+Z" Style="{StaticResource KeyHint}" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                <Button x:Name="UndoButton" Style="{StaticResource FlatButton}" Height="34" Padding="10,0,12,0" HorizontalAlignment="Left"
+                        Click="Undo_Click" ToolTip="Undo last move">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE7A7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" />
+                        <TextBlock Text="Undo" Margin="8,0,9,0" VerticalAlignment="Center" />
+                        <ItemsControl x:Name="UndoCaps" Style="{StaticResource KeyCaps}" />
+                    </StackPanel>
+                </Button>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="RejectButton" Style="{StaticResource PillButton}" Click="Reject_Click" Background="{StaticResource RejectBgBrush}">
-                        <StackPanel Orientation="Horizontal">
+                    <Button x:Name="RejectButton" Style="{StaticResource DecisionButton}" Click="Reject_Click"
+                            Background="{StaticResource RejectBgBrush}" BorderBrush="#40E5584F" Foreground="#FFFFD9D6"
+                            Tag="{StaticResource RejectBrush}">
+                        <DockPanel>
+                            <ItemsControl x:Name="RejectCaps" DockPanel.Dock="Right" Style="{StaticResource KeyCaps}" Margin="12,0,0,0" />
                             <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource RejectBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="Reject" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <TextBlock x:Name="RejectHint" Text="X" Style="{StaticResource KeyHint}" />
-                        </StackPanel>
+                            <TextBlock Text="Reject" Margin="10,0,0,0" VerticalAlignment="Center" />
+                        </DockPanel>
                     </Button>
-                    <Button x:Name="SkipButton" Style="{StaticResource PillButton}" Click="Skip_Click" Margin="8,0">
-                        <StackPanel Orientation="Horizontal">
+                    <Button x:Name="SkipButton" Style="{StaticResource DecisionButton}" Click="Skip_Click" Margin="10,0" MinWidth="112"
+                            FontWeight="Normal" Foreground="#FFD6D7DA" Tag="#FF8D8F94">
+                        <DockPanel>
+                            <ItemsControl x:Name="SkipCaps" DockPanel.Dock="Right" Style="{StaticResource KeyCaps}" Margin="12,0,0,0" />
                             <TextBlock Text="Skip" VerticalAlignment="Center" />
-                            <TextBlock Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center" />
-                            <TextBlock x:Name="SkipHint" Text="Space" Style="{StaticResource KeyHint}" />
-                        </StackPanel>
+                        </DockPanel>
                     </Button>
-                    <Button x:Name="SelectButton" Style="{StaticResource PillButton}" Click="Select_Click" Background="{StaticResource SelectBgBrush}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource SelectBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="Select" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <TextBlock x:Name="SelectHint" Text="P" Style="{StaticResource KeyHint}" />
-                        </StackPanel>
+                    <Button x:Name="SelectButton" Style="{StaticResource DecisionButton}" Click="Select_Click"
+                            Background="{StaticResource SelectBrush}" Foreground="{StaticResource OnSelectBrush}"
+                            Tag="#664CBE6E">
+                        <DockPanel>
+                            <ItemsControl x:Name="SelectCaps" DockPanel.Dock="Right" Style="{StaticResource KeyCapsOnFill}"
+                                          Foreground="{StaticResource OnSelectBrush}" Margin="12,0,0,0" />
+                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" />
+                            <TextBlock Text="Select" Margin="10,0,0,0" VerticalAlignment="Center" />
+                        </DockPanel>
                     </Button>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBlock x:Name="ZoomText" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="70" TextAlignment="Right" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE71F;" Click="ZoomOut_Click" ToolTip="Zoom out (Ctrl+-)" />
-                    <Button Style="{StaticResource IconButton}" Content="&#xE8A3;" Click="ZoomIn_Click" ToolTip="Zoom in (Ctrl+=)" />
-                    <Button Style="{StaticResource FlatButton}" Content="Fit" Click="Fit_Click" ToolTip="Fit to screen (Z toggles)" />
-                    <Button Style="{StaticResource FlatButton}" Content="100%" Click="Zoom100_Click" ToolTip="Actual pixels (Z toggles)" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                            TextBlock.Foreground="{StaticResource DimTextBrush}" TextBlock.FontSize="12">
+                    <StackPanel Orientation="Horizontal" ToolTip="Photos in the Selection folder">
+                        <Rectangle Style="{StaticResource TallyDot}" Fill="{StaticResource SelectBrush}" />
+                        <TextBlock x:Name="SelCountText" Text="0" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                        <TextBlock Text=" selected" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="16,0" ToolTip="Photos in the Rejected folder">
+                        <Rectangle Style="{StaticResource TallyDot}" Fill="{StaticResource RejectBrush}" />
+                        <TextBlock x:Name="RejCountText" Text="0" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                        <TextBlock Text=" rejected" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" ToolTip="Photos still in this folder">
+                        <Rectangle Style="{StaticResource TallyDot}" Fill="#FF3A3B40" />
+                        <TextBlock x:Name="RemainingCountText" Text="0" Foreground="{StaticResource TextBrush}" FontWeight="SemiBold" />
+                        <TextBlock Text=" to go" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- ======================================================== filmstrip -->
-        <Border x:Name="FilmstripHost" Grid.Row="3" Background="{StaticResource PanelBrush}"
+        <Border x:Name="FilmstripHost" Grid.Row="4" Background="{StaticResource FilmBrush}"
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
-            <ListBox x:Name="Filmstrip" Height="92" Background="Transparent" BorderThickness="0" Padding="4,0"
+            <ListBox x:Name="Filmstrip" Height="96" Background="Transparent" BorderThickness="0" Padding="8,0"
                      ItemContainerStyle="{StaticResource FilmItem}"
                      SelectionChanged="Filmstrip_SelectionChanged" PreviewMouseWheel="Filmstrip_PreviewMouseWheel"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"

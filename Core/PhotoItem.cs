@@ -38,6 +38,14 @@ namespace PictureCurator.Core
             if (includeSidecars) foreach (var s in Sidecars) yield return s;
         }
 
+        bool _isCurrent;
+        /// <summary>The photo shown in the viewer / highlighted in the grid.</summary>
+        public bool IsCurrent
+        {
+            get => _isCurrent;
+            set { if (_isCurrent == value) return; _isCurrent = value; OnPropertyChanged(); }
+        }
+
         // ---- thumbnail (lazy; requested when the filmstrip realises the item) ----
         ImageSource _thumb;
         bool _thumbRequested;

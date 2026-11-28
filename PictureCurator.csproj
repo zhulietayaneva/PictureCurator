@@ -17,6 +17,8 @@
     <TieredPGO>true</TieredPGO>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- the test project and design mockups live under this folder but are not part of the app -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**;design/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
