@@ -20,6 +20,8 @@ namespace PictureCurator.Core
             "System.Photo.DateTaken",
         };
 
+        const string DateFormat = "d MMM yyyy, HH:mm:ss";
+
         public static Task<List<KeyValuePair<string, string>>> ReadAsync(PhotoItem item) => Task.Run(() => Read(item));
 
         static List<KeyValuePair<string, string>> Read(PhotoItem item)
@@ -83,14 +85,14 @@ namespace PictureCurator.Core
 
             if (props.TryGetValue("System.Photo.DateTaken", out var dt) && dt != null)
             {
-                if (dt is DateTimeOffset dto) Add("Captured", dto.ToLocalTime().ToString("yyyy-MM-dd  HH:mm:ss"));
-                else if (dt is DateTime d) Add("Captured", d.ToString("yyyy-MM-dd  HH:mm:ss"));
+                if (dt is DateTimeOffset dto) Add("Captured", dto.ToLocalTime().ToString(DateFormat, CultureInfo.CurrentCulture));
+                else if (dt is DateTime d) Add("Captured", d.ToString(DateFormat, CultureInfo.CurrentCulture));
             }
 
-            if (w > 0) Add("Dimensions", $"{w} × {h}  ({w * (double)h / 1e6:0.#} MP)");
+            if (w > 0) Add("Dimensions", $"{w} × {h} · {w * (double)h / 1e6:0.#} MP");
             Add("File type", item.Extension + (item.IsRaw ? " (RAW)" : ""));
             Add("File size", FormatSize(item.Size));
-            Add("Modified", item.Modified.ToString("yyyy-MM-dd  HH:mm:ss"));
+            Add("Modified", item.Modified.ToString(DateFormat, CultureInfo.CurrentCulture));
             if (item.Companions.Count > 0) Add("Paired with", string.Join(", ", item.Companions.Select(Path.GetFileName)));
             if (item.Sidecars.Count > 0) Add("Sidecars", string.Join(", ", item.Sidecars.Select(Path.GetFileName)));
             return list;

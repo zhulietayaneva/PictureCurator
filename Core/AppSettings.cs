@@ -49,10 +49,15 @@ namespace PictureCurator.Core
 
         // ---------------------------------------------------------------------------------
 
+        /// <summary>Optional override (PICTURECURATOR_DATA_DIR) so automated tests never touch the user's real settings.</summary>
+        static string DataDirOverride => Environment.GetEnvironmentVariable("PICTURECURATOR_DATA_DIR");
+
         public static string AppDataDir =>
+            !string.IsNullOrEmpty(DataDirOverride) ? DataDirOverride :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PictureCurator");
 
         public static string LocalDataDir =>
+            !string.IsNullOrEmpty(DataDirOverride) ? DataDirOverride :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PictureCurator");
 
         static string FilePath => Path.Combine(AppDataDir, "settings.json");

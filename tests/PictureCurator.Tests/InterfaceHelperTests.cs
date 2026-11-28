@@ -1,0 +1,77 @@
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using PictureCurator.Controls;
+using PictureCurator.Core;
+using Xunit;
+
+namespace PictureCurator.Tests
+{
+    /// <summary>Helpers behind the redesigned interface: key caps, filmstrip widths, shortcut display.</summary>
+    public sealed class InterfaceHelperTests
+    {
+        [Theory]
+        [InlineData("P", new[] { "P" })]
+        [InlineData("Ctrl+Z", new[] { "Ctrl", "Z" })]
+        [InlineData("Ctrl+Shift+E", new[] { "Ctrl", "Shift", "E" })]
+        [InlineData("+", new[] { "+" })]
+        [InlineData("Ctrl++", new[] { "Ctrl", "+" })]
+        [InlineData("Num +", new[] { "Num +" })]
+        [InlineData("Ctrl+Num +", new[] { "Ctrl", "Num +" })]
+        [InlineData("Ctrl+Shift+Alt+Win+F2", new[] { "Ctrl", "Shift", "Alt", "Win", "F2" })]
+        [InlineData("", new[] { "—" })]
+        [InlineData(null, new[] { "—" })]
+        public void KeyCaps_split_shortcuts_into_keys(string display, string[] expected)
+        {
+            Assert.Equal(expected, KeyCaps.Split(display));
+        }
+
+        [Fact]
+        public void KeyCaps_match_every_default_binding()
+        {
+            foreach (var e in CommandCatalog.All)
+            {
+                var caps = KeyCaps.Split(Gesture.Parse(e.Default).Display);
+                Assert.NotEmpty(caps);
+                Assert.All(caps, c => Assert.False(string.IsNullOrWhiteSpace(c), e.Name));
+            }
+        }
+
+        static BitmapSource Blank(int w, int h) => BitmapSource.Create(w, h, 96, 96, PixelFormats.Gray8, null, new byte[w * h], w);
+
+        [Fact]
+        public void Filmstrip_cells_follow_the_photo_aspect_ratio()
+        {
+            Assert.Equal(96, ThumbWidthConverter.WidthFor(Blank(300, 200), 64));   // 3:2 landscape
+            Assert.Equal(43, ThumbWidthConverter.WidthFor(Blank(200, 300), 64));   // 2:3 portrait
+            Assert.Equal(64, ThumbWidthConverter.WidthFor(Blank(100, 100), 64));   // square
+        }
+
+        [Fact]
+        public void Filmstrip_cells_have_sane_limits_and_a_placeholder_width()
+        {
+            Assert.Equal(96, ThumbWidthConverter.WidthFor(null, 64));                 // not loaded yet: 3:2
+            Assert.Equal(ThumbWidthConverter.MinWidth, ThumbWidthConverter.WidthFor(Blank(10, 400), 64));
+            Assert.Equal(System.Math.Round(64 * ThumbWidthConverter.MaxWidthFactor), ThumbWidthConverter.WidthFor(Blank(1000, 100), 64));
+        }
+
+        [Fact]
+        public void Converter_reads_the_cell_height_parameter()
+        {
+            var c = new ThumbWidthConverter();
+            Assert.Equal(108.0, c.Convert(Blank(300, 200), typeof(double), "72", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        [Fact]
+        public void Gesture_round_trips_and_shows_friendly_names()
+        {
+            var g = Gesture.Parse("Ctrl+OemPlus");
+            Assert.Equal(Key.OemPlus, g.Key);
+            Assert.Equal(ModifierKeys.Control, g.Modifiers);
+            Assert.Equal("Ctrl+OemPlus", g.ToString());
+            Assert.Equal("Ctrl+=", g.Display);
+            Assert.Equal("→", Gesture.Parse("Right").Display);
+            Assert.Equal("—", default(Gesture).Display);
+        }
+    }
+}

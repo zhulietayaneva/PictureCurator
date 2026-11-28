@@ -11,17 +11,17 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Shell;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using PictureCurator.Controls;
 using PictureCurator.Core;
 
 namespace PictureCurator
 {
     public partial class MainWindow : Window
     {
-        const double FilmCellWidth = 104; // 100 + 2*2 margin
-
         readonly AppSettings S;
         readonly Preloader _pre;
         readonly ThumbnailService _thumbs;
@@ -30,6 +30,7 @@ namespace PictureCurator
         readonly Dictionary<PhotoItem, List<KeyValuePair<string, string>>> _infoCache = new Dictionary<PhotoItem, List<KeyValuePair<string, string>>>();
         readonly DispatcherTimer _fitTimer;
         readonly DispatcherTimer _saveTimer;
+        readonly DispatcherTimer _hudTimer;
 
         ObservableCollection<PhotoItem> _items = new ObservableCollection<PhotoItem>();
         Dictionary<Gesture, CommandId> _keys;
@@ -65,6 +66,7 @@ namespace PictureCurator
             InitializeComponent();
 
             FolderNode.SettingsProvider = () => S;
+            FolderNode.CountProvider = p => Eq(p, SelectionDir) ? _selCount : Eq(p, RejectedDir) ? _rejCount : (int?)null;
             _keys = CommandCatalog.BuildMap(S);
             _thumbs = new ThumbnailService(Dispatcher);
             _pre = new Preloader(2); // 2 parallel RAW decodes stay ahead of fast culling; more only costs memory
@@ -81,13 +83,16 @@ namespace PictureCurator
             _fitTimer.Tick += (s, e) => { _fitTimer.Stop(); EnsureFitBitmap(); };
             _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _saveTimer.Tick += (s, e) => { _saveTimer.Stop(); S.Save(); };
+            _hudTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+            _hudTimer.Tick += (s, e) => { if (!Hud.IsMouseOver) HideHud(); };
 
             RestorePlacement();
             ApplyPanels();
             UpdateKeyHints();
             BuildFolderTree();
 
-            SourceInitialized += (s, e) => ApplyDarkTitleBar();
+            SourceInitialized += (s, e) => { ApplyDarkTitleBar(); HookCaption(); };
+            StateChanged += (s, e) => UpdateWindowFrame();
             Loaded += OnLoaded;
             Closing += OnClosing;
             PreviewKeyDown += OnPreviewKeyDown;
@@ -151,10 +156,14 @@ namespace PictureCurator
                 var hwnd = new WindowInteropHelper(this).Handle;
                 int on = 1;
                 DwmSetWindowAttribute(hwnd, 20, ref on, 4);              // immersive dark mode
-                int caption = 0x001E1E1E;                                // COLORREF 0x00BBGGRR
+                int caption = 0x001B1919;                                // COLORREF 0x00BBGGRR
                 DwmSetWindowAttribute(hwnd, 35, ref caption, 4);         // caption colour (Win11)
                 int text = 0x00DADADA;
                 DwmSetWindowAttribute(hwnd, 36, ref text, 4);
+                int round = _fullscreen ? 1 : 2;                         // DWMWCP_DONOTROUND / DWMWCP_ROUND (Win11)
+                DwmSetWindowAttribute(hwnd, 33, ref round, 4);
+                int border = _fullscreen ? unchecked((int)0xFFFFFFFE) : unchecked((int)0xFFFFFFFF); // DWMWA_COLOR_NONE / DEFAULT
+                DwmSetWindowAttribute(hwnd, 34, ref border, 4);
             }
             catch { }
         }
@@ -188,6 +197,7 @@ namespace PictureCurator
             if (gen != _openGeneration) return; // a newer request won
 
             _folder = path;
+            if (S.ShowFilmstrip && !_fullscreen) FilmstripHost.Visibility = Visibility.Visible;
             _root = root;
             _selCount = sel; _rejCount = rej;
             _thumbs.Reset();
@@ -206,8 +216,7 @@ namespace PictureCurator
             RefreshRecent();
             SaveSoon();
 
-            FolderText.Text = path;
-            FolderText.ToolTip = path;
+            SetBreadcrumbs(path);
             ReviewTag.Visibility = review ? Visibility.Visible : Visibility.Collapsed;
             if (review)
             {
@@ -217,6 +226,7 @@ namespace PictureCurator
                     : $"Reviewing {S.RejectedFolderName} · Select moves to {S.SelectionFolderName}";
             }
             EmptyState.Visibility = Visibility.Collapsed;
+            FolderNode.RefreshCounts();
 
             int start = 0;
             if (selectFile != null)
@@ -352,8 +362,8 @@ namespace PictureCurator
                 RenderingBadge.Visibility = Visibility.Visible;
             }
 
-            if (S.ShowInfoPanel) LoadInfo(item);
-            if (_fullscreen) ShowToast("", Brushes.Transparent, item.FileName, $"{index + 1} / {_items.Count}", 0.7);
+            _hudExposure = ""; // until this photo's info arrives
+            if (S.ShowInfoPanel || _fullscreen) LoadInfo(item);
             UpdateTexts();
         }
 
@@ -411,12 +421,31 @@ namespace PictureCurator
                 : "No photos in this folder.");
         }
 
+        /// <summary>Scrolls the filmstrip so the given photo sits in the middle (cells have different widths).</summary>
         void CenterFilmstrip(int index)
         {
             if (_filmScroll == null) _filmScroll = FindChild<ScrollViewer>(Filmstrip);
-            if (_filmScroll == null || FilmstripHost.Visibility != Visibility.Visible) return;
-            double target = index * FilmCellWidth - (_filmScroll.ViewportWidth - FilmCellWidth) / 2;
-            _filmScroll.ScrollToHorizontalOffset(Math.Max(0, target));
+            if (_filmScroll == null || FilmstripHost.Visibility != Visibility.Visible || index < 0 || index >= _items.Count) return;
+            if (!CenterRealized(index))
+            {
+                Filmstrip.ScrollIntoView(_items[index]);
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (index == _index) CenterRealized(index); }));
+            }
+        }
+
+        bool CenterRealized(int index)
+        {
+            if (_filmScroll == null || index < 0 || index >= _items.Count) return false;
+            Filmstrip.UpdateLayout(); // positions must reflect a just-removed item and newly loaded thumbnail widths
+            if (Filmstrip.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement c || !c.IsLoaded) return false;
+            try
+            {
+                var p = c.TransformToAncestor(_filmScroll).Transform(new Point(0, 0));
+                double delta = p.X + c.ActualWidth / 2 - _filmScroll.ViewportWidth / 2;
+                _filmScroll.ScrollToHorizontalOffset(Math.Max(0, _filmScroll.HorizontalOffset + delta));
+                return true;
+            }
+            catch (InvalidOperationException) { return false; } // not connected to the scroll viewer yet
         }
 
         void UpdateTexts()
@@ -424,21 +453,63 @@ namespace PictureCurator
             var c = Current;
             FileNameText.Text = c?.FileName ?? "";
             FileNameText.ToolTip = c?.Path;
-            PositionText.Text = c != null ? $"{_index + 1} / {_items.Count}" : "";
+            PositionText.Text = c != null ? $"{_index + 1:N0} of {_items.Count:N0}" : "";
             SelCountText.Text = _selCount.ToString("N0");
             RejCountText.Text = _rejCount.ToString("N0");
             RemainingCountText.Text = _items.Count.ToString("N0");
+            UpdateProgress();
+            UpdateHudText();
             Title = c != null ? $"{c.FileName} — Picture Curator" : "Picture Curator";
             bool has = c != null;
             SelectButton.IsEnabled = RejectButton.IsEnabled = SkipButton.IsEnabled = has;
             UndoButton.IsEnabled = _undo.Count > 0;
             EmptyState.Visibility = _folder == null ? Visibility.Visible : Visibility.Collapsed;
+            ZoomPill.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             UpdateZoomText();
+        }
+
+        /// <summary>The 3 px line under the title bar: share selected, rejected and still to go.</summary>
+        void UpdateProgress()
+        {
+            bool reviewing = _root != null && !Eq(_root, _folder); // inside Selection/Rejected the parts overlap
+            int total = _selCount + _rejCount + _items.Count;
+            ProgressLine.Visibility = _folder == null || reviewing || total == 0 ? Visibility.Hidden : Visibility.Visible;
+            ProgSelCol.Width = new GridLength(_selCount, GridUnitType.Star);
+            ProgRejCol.Width = new GridLength(_rejCount, GridUnitType.Star);
+            ProgRestCol.Width = new GridLength(total == 0 ? 1 : _items.Count, GridUnitType.Star);
+            ProgressLine.ToolTip = $"{_selCount:N0} selected · {_rejCount:N0} rejected · {_items.Count:N0} to go";
         }
 
         void UpdateZoomText()
         {
-            ZoomText.Text = Viewer.HasImage ? (Viewer.IsFit ? $"Fit  {Viewer.Zoom * 100:0}%" : $"{Viewer.Zoom * 100:0}%") : "";
+            bool has = Viewer.HasImage;
+            ZoomText.Text = has ? $"{Viewer.Zoom * 100:0}%" : "";
+            FitToggle.IsChecked = has && Viewer.IsFit;
+            ActualToggle.IsChecked = has && !Viewer.IsFit && Math.Abs(Viewer.Zoom - 1.0) < 0.001;
+        }
+
+        /// <summary>Folder path as "D:  ›  Photos  ›  2026-10 Lisbon"; long paths keep the drive and the last two folders.</summary>
+        void SetBreadcrumbs(string path)
+        {
+            FolderText.Inlines.Clear();
+            FolderText.ToolTip = path;
+            if (string.IsNullOrEmpty(path)) return;
+            var parts = path.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) && parts.Count > 0) parts[0] = @"\\" + parts[0];
+            if (parts.Count > 4) parts = new List<string> { parts[0], "…", parts[^2], parts[^1] };
+            var sep = (Brush)FindResource("FaintTextBrush");
+            var icons = (FontFamily)FindResource("IconFont");
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i > 0)
+                    FolderText.Inlines.Add(new System.Windows.Documents.Run("  \uE76C  ")
+                    {
+                        FontFamily = icons, FontSize = 8, Foreground = sep, BaselineAlignment = BaselineAlignment.Center,
+                    });
+                var run = new System.Windows.Documents.Run(parts[i]);
+                if (i == parts.Count - 1) { run.FontWeight = FontWeights.SemiBold; run.Foreground = (Brush)FindResource("TextBrush"); }
+                FolderText.Inlines.Add(run);
+            }
         }
 
         async void LoadInfo(PhotoItem item)
@@ -451,7 +522,47 @@ namespace PictureCurator
                 if (_infoCache.Count > 200) _infoCache.Clear();
                 _infoCache[item] = info;
             }
-            if (req == _infoRequest && item == Current) InfoList.ItemsSource = info;
+            if (req == _infoRequest && item == Current) ShowInfo(info);
+        }
+
+        static readonly string[] CaptureKeys = { "Captured", "Mode", "Exposure comp.", "Metering", "Flash", "White balance" };
+        static readonly string[] SummaryKeys = { "Focal length", "Aperture", "Shutter", "ISO", "Camera", "Lens", "Paired with", "Sidecars" };
+        string _hudExposure = "";
+
+        /// <summary>Fills the info panel: exposure strip, camera, then Capture / File groups and the files that move along.</summary>
+        void ShowInfo(List<KeyValuePair<string, string>> info)
+        {
+            string Get(string k) => info.FirstOrDefault(p => p.Key == k).Value;
+            string focal = Get("Focal length"), ap = Get("Aperture"), sh = Get("Shutter"), iso = Get("ISO");
+            if (sh != null && sh.StartsWith("1/", StringComparison.Ordinal) && sh.EndsWith(" s", StringComparison.Ordinal)) sh = sh[..^2];
+            TileFocal.Text = focal ?? "—";
+            TileAperture.Text = ap ?? "—";
+            TileShutter.Text = sh ?? "—";
+            TileIso.Text = iso ?? "—";
+            InfoTiles.Visibility = focal != null || ap != null || sh != null || iso != null ? Visibility.Visible : Visibility.Collapsed;
+
+            string cam = Get("Camera"), lens = Get("Lens");
+            CameraText.Text = cam ?? "";
+            CameraText.Visibility = cam != null ? Visibility.Visible : Visibility.Collapsed;
+            LensText.Text = lens ?? "";
+            LensText.Visibility = lens != null ? Visibility.Visible : Visibility.Collapsed;
+            CameraBlock.Visibility = cam != null || lens != null ? Visibility.Visible : Visibility.Collapsed;
+
+            var capture = CaptureKeys.SelectMany(k => info.Where(p => p.Key == k)).ToList(); // date first
+            var file = info.Where(p => !CaptureKeys.Contains(p.Key) && !SummaryKeys.Contains(p.Key)).ToList();
+            CaptureList.ItemsSource = capture;
+            CaptureGroup.Visibility = capture.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            FileList.ItemsSource = file;
+            FileGroup.Visibility = file.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            var moves = new[] { Get("Paired with"), Get("Sidecars") }
+                .Where(v => !string.IsNullOrEmpty(v))
+                .SelectMany(v => v.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries)).ToList();
+            MovesList.ItemsSource = moves;
+            MovesGroup.Visibility = moves.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            _hudExposure = string.Join(" · ", new[] { ap, sh, iso != null ? "ISO " + iso : null }.Where(x => x != null));
+            UpdateHudText();
         }
 
         // ================================================================== culling actions
@@ -464,7 +575,7 @@ namespace PictureCurator
             string destDir = Path.Combine(_root, destName);
             if (Eq(destDir, _folder))
             {
-                ShowToast("", Brushes.Gray, $"Already in {destName}", item.FileName);
+                ShowToast("\uE946", Brushes.Gray, $"Already in {destName}", item.FileName);
                 return;
             }
 
@@ -488,14 +599,14 @@ namespace PictureCurator
             Navigate(Math.Min(idx, _items.Count - 1), item);
 
             int extra = rec.Moves.Count - 1;
-            string sub = item.FileName + (extra > 0 ? $"  +{extra} file{(extra > 1 ? "s" : "")}" : "");
-            if (kind == MoveKind.Select) ShowToast("", (Brush)FindResource("SelectBrush"), "Selected", sub);
-            else ShowToast("", (Brush)FindResource("RejectBrush"), "Rejected", sub);
+            string sub = $"{item.FileName}{(extra > 0 ? $" +{extra} file{(extra > 1 ? "s" : "")}" : "")} moved to {destName}";
+            if (kind == MoveKind.Select) ShowToast("\uE73E", (Brush)FindResource("SelectBrush"), "Selected", sub, 1.6, showUndo: true);
+            else ShowToast("\uE711", (Brush)FindResource("RejectBrush"), "Rejected", sub, 1.6, showUndo: true);
         }
 
         void Undo()
         {
-            if (_undo.Count == 0) { ShowToast("", Brushes.Gray, "Nothing to undo", ""); return; }
+            if (_undo.Count == 0) { ShowToast("\uE7A7", Brushes.Gray, "Nothing to undo", ""); return; }
             var rec = _undo[_undo.Count - 1];
             _undo.RemoveAt(_undo.Count - 1);
             try { FileMover.Undo(rec); }
@@ -534,7 +645,7 @@ namespace PictureCurator
             }
             else UpdateTexts();
 
-            ShowToast("", (Brush)FindResource("AccentBrush"), "Restored", $"{rec.Item.FileName} → {Path.GetFileName(rec.SourceDir)}");
+            ShowToast("\uE7A7", (Brush)FindResource("AccentBrush"), "Restored", $"{rec.Item.FileName} moved back to {Path.GetFileName(rec.SourceDir)}");
         }
 
         void AdjustCounts(string fromDir, string toDir)
@@ -545,6 +656,7 @@ namespace PictureCurator
             if (Eq(toDir, RejectedDir)) _rejCount++;
             _selCount = Math.Max(0, _selCount);
             _rejCount = Math.Max(0, _rejCount);
+            FolderNode.RefreshCounts();
         }
 
         // ================================================================== commands & keys
@@ -576,9 +688,9 @@ namespace PictureCurator
         {
             switch (cmd)
             {
-                case CommandId.Select: Move(MoveKind.Select); break;
-                case CommandId.Reject: Move(MoveKind.Reject); break;
-                case CommandId.Skip:
+                case CommandId.Select: if (Current != null) Flash(SelectButton); Move(MoveKind.Select); break;
+                case CommandId.Reject: if (Current != null) Flash(RejectButton); Move(MoveKind.Reject); break;
+                case CommandId.Skip: if (Current != null) Flash(SkipButton); if (_index < _items.Count - 1) Navigate(_index + 1); break;
                 case CommandId.Next: if (_index < _items.Count - 1) Navigate(_index + 1); break;
                 case CommandId.Previous: if (_index > 0) Navigate(_index - 1); break;
                 case CommandId.First: if (_items.Count > 0) Navigate(0); break;
@@ -605,44 +717,87 @@ namespace PictureCurator
             bool fs = _fullscreen;
             TopBar.Visibility = fs ? Visibility.Collapsed : Visibility.Visible;
             ActionBar.Visibility = fs ? Visibility.Collapsed : Visibility.Visible;
-            FilmstripHost.Visibility = !fs && S.ShowFilmstrip ? Visibility.Visible : Visibility.Collapsed;
+            FilmstripHost.Visibility = !fs && S.ShowFilmstrip && _folder != null ? Visibility.Visible : Visibility.Collapsed;
             bool side = !fs && S.ShowSidebar;
             Sidebar.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
             SidebarSplitter.Visibility = Sidebar.Visibility;
             SidebarColumn.Width = side ? new GridLength(S.SidebarWidth) : new GridLength(0);
             SidebarColumn.MinWidth = side ? 160 : 0;
             InfoPanel.Visibility = !fs && S.ShowInfoPanel ? Visibility.Visible : Visibility.Collapsed;
-            Viewer.Margin = fs ? new Thickness(0) : new Thickness(6);
+            Viewer.Margin = fs ? new Thickness(0) : new Thickness(8);
             ViewerHost.Background = fs ? Brushes.Black : (Brush)FindResource("ViewerBrush");
+            ZoomPill.Opacity = fs ? 0 : 1;
+            ZoomPill.IsHitTestVisible = !fs;
+            Hud.Visibility = fs ? Visibility.Visible : Visibility.Collapsed;
+            if (!fs) { ProgressLine.BeginAnimation(OpacityProperty, null); ProgressLine.Opacity = 1; }
+            var chrome = WindowChrome.GetWindowChrome(this);
+            if (chrome != null) chrome.CaptionHeight = fs ? 0 : 44;
+            UpdateWindowFrame();
 
             SidebarToggle.IsChecked = S.ShowSidebar;
             FilmstripToggle.IsChecked = S.ShowFilmstrip;
             InfoToggle.IsChecked = S.ShowInfoPanel;
-            if (S.ShowInfoPanel && Current != null) LoadInfo(Current);
+            if ((S.ShowInfoPanel || fs) && Current != null) LoadInfo(Current);
             if (FilmstripHost.Visibility == Visibility.Visible && _index >= 0)
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => CenterFilmstrip(_index)));
         }
 
         void ToggleFullscreen()
         {
+            // With a custom title bar (WindowChrome) a maximized window stops at the taskbar, so fullscreen
+            // sizes a normal borderless window to the whole monitor instead.
             if (!_fullscreen)
             {
                 _fullscreen = true;
                 _preFullscreenState = WindowState;
+                _preFullscreenBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
                 ApplyPanels();
                 WindowStyle = WindowStyle.None;
                 ResizeMode = ResizeMode.NoResize;
-                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
-                WindowState = WindowState.Maximized;
+                WindowState = WindowState.Normal;
+                CoverMonitor();
+                ApplyDarkTitleBar(); // square corners, no border line
+                ShowHud();
             }
             else
             {
                 _fullscreen = false;
                 WindowStyle = WindowStyle.SingleBorderWindow;
                 ResizeMode = ResizeMode.CanResize;
+                var b = _preFullscreenBounds;
+                if (!b.IsEmpty) { Left = b.Left; Top = b.Top; Width = b.Width; Height = b.Height; }
                 WindowState = _preFullscreenState == WindowState.Minimized ? WindowState.Normal : _preFullscreenState;
+                HideHud(immediate: true);
                 ApplyPanels();
                 ApplyDarkTitleBar();
+            }
+        }
+
+        Rect _preFullscreenBounds = Rect.Empty;
+
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        const uint SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010, SWP_FRAMECHANGED = 0x0020;
+
+        /// <summary>
+        /// Sizes the window to the whole monitor it is on. Done in physical pixels: WPF's Left/Top do not map
+        /// cleanly across monitors with different scaling.
+        /// </summary>
+        void CoverMonitor()
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfo(MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */), ref mi))
+            {
+                var r = mi.rcMonitor;
+                SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            else
+            {
+                Left = 0; Top = 0; Width = SystemParameters.PrimaryScreenWidth; Height = SystemParameters.PrimaryScreenHeight;
             }
         }
 
@@ -656,6 +811,7 @@ namespace PictureCurator
             S.Save();
             _keys = CommandCatalog.BuildMap(S);
             UpdateKeyHints();
+            FolderNode.RefreshCounts(); // destination folder names may have changed
             ApplyPanels();
             bool rescan = oldSel != S.SelectionFolderName || oldRej != S.RejectedFolderName || oldSide != S.SidecarExtensions
                           || oldPair != S.PairRawWithJpeg || oldSort != S.Sort;
@@ -666,24 +822,32 @@ namespace PictureCurator
         void UpdateKeyHints()
         {
             string H(CommandId id) => Gesture.Parse(CommandCatalog.GetBinding(S, id)).Display;
-            SelectHint.Text = H(CommandId.Select);
-            RejectHint.Text = H(CommandId.Reject);
-            SkipHint.Text = H(CommandId.Skip);
-            UndoHint.Text = H(CommandId.Undo);
-            SelectButton.ToolTip = $"Move to the {S.SelectionFolderName} folder ({SelectHint.Text})";
-            RejectButton.ToolTip = $"Move to the {S.RejectedFolderName} folder ({RejectHint.Text})";
-            SkipButton.ToolTip = $"Leave this photo where it is and go to the next one ({SkipHint.Text})";
+            string sel = H(CommandId.Select), rej = H(CommandId.Reject), skip = H(CommandId.Skip), undo = H(CommandId.Undo);
+            SelectCaps.ItemsSource = HudSelectCaps.ItemsSource = EmptySelectCaps.ItemsSource = KeyCaps.Split(sel);
+            RejectCaps.ItemsSource = HudRejectCaps.ItemsSource = EmptyRejectCaps.ItemsSource = KeyCaps.Split(rej);
+            SkipCaps.ItemsSource = HudSkipCaps.ItemsSource = EmptySkipCaps.ItemsSource = KeyCaps.Split(skip);
+            UndoCaps.ItemsSource = ToastUndoCaps.ItemsSource = EmptyUndoCaps.ItemsSource = KeyCaps.Split(undo);
+            EmptyOpenCaps.ItemsSource = KeyCaps.Split(H(CommandId.OpenFolder));
+            HudEscCaps.ItemsSource = new[] { "Esc" };
+            SelectButton.ToolTip = $"Move to the {S.SelectionFolderName} folder ({sel})";
+            RejectButton.ToolTip = $"Move to the {S.RejectedFolderName} folder ({rej})";
+            SkipButton.ToolTip = $"Leave this photo where it is and go to the next one ({skip})";
+            UndoButton.ToolTip = $"Undo last move ({undo})";
+            EmptyHint.Text = $"Photos you keep go to a {S.SelectionFolderName} folder inside it, the others to {S.RejectedFolderName}. Nothing is ever deleted.";
         }
 
         // ================================================================== toast
 
-        public void ShowError(string message) => ShowToast("", (Brush)FindResource("RejectBrush"), message, "", 4.0);
+        public void ShowError(string message) => ShowToast("\uE783", (Brush)FindResource("RejectBrush"), message, "", 4.0);
 
-        void ShowToast(string glyph, Brush glyphBrush, string text, string sub, double seconds = 1.3)
+        void ShowToast(string glyph, Brush glyphBrush, string text, string sub, double seconds = 1.3, bool showUndo = false)
         {
             ToastIcon.Text = glyph;
             ToastIcon.Foreground = glyphBrush;
-            ToastIcon.Visibility = string.IsNullOrEmpty(glyph) ? Visibility.Collapsed : Visibility.Visible;
+            var tint = glyphBrush is SolidColorBrush sb ? sb.Color : Colors.Gray;
+            ToastIconTile.Background = new SolidColorBrush(Color.FromArgb(0x26, tint.R, tint.G, tint.B));
+            ToastIconTile.Visibility = string.IsNullOrEmpty(glyph) ? Visibility.Collapsed : Visibility.Visible;
+            ToastUndo.Visibility = showUndo ? Visibility.Visible : Visibility.Collapsed;
             ToastText.Text = text;
             ToastSub.Text = sub ?? "";
             ToastSub.Visibility = string.IsNullOrEmpty(sub) ? Visibility.Collapsed : Visibility.Visible;
@@ -700,15 +864,28 @@ namespace PictureCurator
         void Reject_Click(object sender, RoutedEventArgs e) => Execute(CommandId.Reject);
         void Skip_Click(object sender, RoutedEventArgs e) => Execute(CommandId.Skip);
         void Undo_Click(object sender, RoutedEventArgs e) => Execute(CommandId.Undo);
-        void Fit_Click(object sender, RoutedEventArgs e) => Viewer.ZoomToFit();
-        void Zoom100_Click(object sender, RoutedEventArgs e) => Viewer.ZoomTo(1.0);
+        void Fit_Click(object sender, RoutedEventArgs e) { Viewer.ZoomToFit(); UpdateZoomText(); }
+        void Zoom100_Click(object sender, RoutedEventArgs e) { Viewer.ZoomTo(1.0); UpdateZoomText(); }
+        void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+        void Maximize_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+        void Close_Click(object sender, RoutedEventArgs e) => Close();
+        void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        void ViewerHost_MouseMove(object sender, MouseEventArgs e) { if (_fullscreen) ShowHud(); }
         void ZoomIn_Click(object sender, RoutedEventArgs e) => Viewer.ZoomStep(1.25);
         void ZoomOut_Click(object sender, RoutedEventArgs e) => Viewer.ZoomStep(0.8);
         void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
         void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
-        void SidebarToggle_Click(object sender, RoutedEventArgs e) => Execute(CommandId.ToggleSidebar);
-        void FilmstripToggle_Click(object sender, RoutedEventArgs e) => Execute(CommandId.ToggleFilmstrip);
-        void InfoToggle_Click(object sender, RoutedEventArgs e) => Execute(CommandId.ToggleInfo);
+        /// <summary>
+        /// Panel toggles follow IsChecked (not Click) so keyboard, screen readers and UI Automation can use them too.
+        /// ApplyPanels writes IsChecked back from the settings; the equality check stops that from looping.
+        /// </summary>
+        void PanelToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            bool on = ((ToggleButton)sender).IsChecked == true;
+            if (sender == SidebarToggle && on != S.ShowSidebar) Execute(CommandId.ToggleSidebar);
+            else if (sender == FilmstripToggle && on != S.ShowFilmstrip) Execute(CommandId.ToggleFilmstrip);
+            else if (sender == InfoToggle && on != S.ShowInfoPanel) Execute(CommandId.ToggleInfo);
+        }
 
         void SidebarSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
         {
@@ -729,6 +906,132 @@ namespace PictureCurator
             if (_filmScroll == null) return;
             _filmScroll.ScrollToHorizontalOffset(_filmScroll.HorizontalOffset - e.Delta);
             e.Handled = true;
+        }
+
+        // ================================================================== feedback helpers
+
+        /// <summary>Briefly lights the ring around a decision button so a key press visibly lands on it.</summary>
+        static void Flash(Button b)
+        {
+            if (b.Template?.FindName("Ring", b) is not Border ring) return;
+            var a = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(380)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn } };
+            ring.BeginAnimation(OpacityProperty, a);
+        }
+
+        void UpdateHudText()
+        {
+            var c = Current;
+            HudFileText.Text = c?.FileName ?? "";
+            string pos = c != null ? $"{_index + 1:N0} of {_items.Count:N0}" : "";
+            HudSubText.Text = string.IsNullOrEmpty(_hudExposure) || c == null ? pos : $"{pos} · {_hudExposure}";
+        }
+
+        /// <summary>Fullscreen: fade in the bottom bar and the progress line; they fade out after the mouse rests.</summary>
+        void ShowHud()
+        {
+            if (!_fullscreen) return;
+            if (Hud.Opacity < 1 && Hud.Tag as string != "in")
+            {
+                Hud.Tag = "in";
+                Hud.IsHitTestVisible = true;
+                var a = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150));
+                Hud.BeginAnimation(OpacityProperty, a);
+                ProgressLine.BeginAnimation(OpacityProperty, a);
+            }
+            _hudTimer.Stop();
+            _hudTimer.Start();
+        }
+
+        void HideHud(bool immediate = false)
+        {
+            _hudTimer.Stop();
+            Hud.Tag = null;
+            Hud.IsHitTestVisible = false; // a faded-out bar must not catch clicks (its buttons move files)
+            if (immediate)
+            {
+                Hud.BeginAnimation(OpacityProperty, null);
+                Hud.Opacity = 0;
+                return;
+            }
+            var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(400));
+            Hud.BeginAnimation(OpacityProperty, a);
+            ProgressLine.BeginAnimation(OpacityProperty, a);
+        }
+
+        // ================================================================== custom title bar
+
+        [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+        const int SM_CXSIZEFRAME = 32, SM_CYSIZEFRAME = 33, SM_CXPADDEDBORDER = 92;
+        const int WM_NCHITTEST = 0x0084, WM_NCMOUSEMOVE = 0x00A0, WM_NCLBUTTONDOWN = 0x00A1, WM_NCLBUTTONUP = 0x00A2,
+                  WM_NCMOUSELEAVE = 0x02A2, HTMAXBUTTON = 9;
+        static readonly Brush CaptionHover = Frozen(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+        /// <summary>
+        /// A maximized window overhangs the screen by its resize frame; pad the content so nothing is cut off.
+        /// Also swaps the maximize / restore glyph.
+        /// </summary>
+        void UpdateWindowFrame()
+        {
+            bool max = WindowState == WindowState.Maximized && !_fullscreen;
+            if (max)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                // PerMonitorV2: plain GetSystemMetrics reports the primary monitor's DPI, not this window's.
+                uint d = (uint)Math.Round(96 * dpi.DpiScaleX);
+                double fx = (GetSystemMetricsForDpi(SM_CXSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)) / dpi.DpiScaleX;
+                double fy = (GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)) / dpi.DpiScaleY;
+                Root.Margin = new Thickness(fx, fy, fx, fy);
+            }
+            else Root.Margin = new Thickness(0);
+            MaxButton.Content = WindowState == WindowState.Maximized ? "" : "";
+            MaxButton.ToolTip = WindowState == WindowState.Maximized ? "Restore down" : "Maximize";
+        }
+
+        /// <summary>
+        /// Reports the custom maximize button to Windows as HTMAXBUTTON so Windows 11 shows Snap layouts on hover.
+        /// Windows then owns the clicks on it, so hover and click are handled here.
+        /// </summary>
+        void HookCaption()
+        {
+            var src = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            src?.AddHook(CaptionHook);
+        }
+
+        IntPtr CaptionHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            switch (msg)
+            {
+                case WM_NCHITTEST:
+                    if (!_fullscreen && OverMaxButton(lParam)) { handled = true; return new IntPtr(HTMAXBUTTON); }
+                    break;
+                case WM_NCMOUSEMOVE:
+                    MaxButton.Background = wParam.ToInt32() == HTMAXBUTTON ? CaptionHover : Brushes.Transparent;
+                    break;
+                case WM_NCMOUSELEAVE:
+                    MaxButton.Background = Brushes.Transparent;
+                    break;
+                case WM_NCLBUTTONDOWN:
+                    if (wParam.ToInt32() == HTMAXBUTTON) handled = true;
+                    break;
+                case WM_NCLBUTTONUP:
+                    if (wParam.ToInt32() == HTMAXBUTTON) { handled = true; MaxButton.Background = Brushes.Transparent; ToggleMaximize(); }
+                    break;
+            }
+            return IntPtr.Zero;
+        }
+
+        bool OverMaxButton(IntPtr lParam)
+        {
+            if (!MaxButton.IsVisible) return false;
+            long lp = lParam.ToInt64();
+            var screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+            try
+            {
+                var p = MaxButton.PointFromScreen(screen);
+                return p.X >= 0 && p.Y >= 0 && p.X < MaxButton.ActualWidth && p.Y < MaxButton.ActualHeight;
+            }
+            catch (InvalidOperationException) { return false; }
         }
 
         // ================================================================== helpers
