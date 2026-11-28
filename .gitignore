@@ -1,5 +1,22 @@
 bin/
 obj/
-dist/
 .vs/
 *.user
+
+# the published app the launcher shortcut runs; rebuilt in place, never versioned
+dist/
+
+# test photos: never commit sample shoots
+PictureCurator Test/
+*.[cC][rR]3
+*.[cC][rR]2
+*.[nN][eE][fF]
+*.[aA][rR][wW]
+*.[dD][nN][gG]
+*.[rR][aA][fF]
+*.[oO][rR][fF]
+*.[rR][wW]2
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[hH][eE][iI][cC]
+*.[xX][mM][pP]
