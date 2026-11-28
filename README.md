@@ -6,7 +6,7 @@ No catalogues, imports, editing, accounts or network access.
 
 ## Download
 
-**[⬇ Download Picture Curator for Windows (zip, ~75 MB)](https://github.com/zhulietayaneva/PictureCurator/releases/latest/download/PictureCurator-v1.0-win-x64.zip)**
+**[⬇ Download Picture Curator for Windows (zip, ~75 MB)](https://github.com/zhulietayaneva/PictureCurator/releases/latest/download/PictureCurator-v1.1-win-x64.zip)**
 
 1. Right-click the downloaded zip → **Extract All**.
 2. Open the extracted folder and double-click **PictureCurator.exe**. No install needed.
@@ -16,6 +16,21 @@ To view RAW files such as CR3, install the free **Raw Image Extension** from the
 All versions are on the [Releases page](https://github.com/zhulietayaneva/PictureCurator/releases).
 
 You can also pass a folder or a photo on the command line, or drag a folder onto the window.
+
+## What's new in v1.1
+
+- **Redesigned interface**: one custom title bar with folder breadcrumbs and position, larger
+  Reject / Skip / Select buttons with key caps that flash when used, zoom controls on the photo,
+  a filmstrip that keeps each photo's shape, and an info panel that leads with focal length,
+  aperture, shutter and ISO. Settings are split into four tabs.
+- **Grid view**: press `G` (or the title-bar button) to see the folder as thumbnails. Click to
+  highlight, double-click or `Enter` to open a photo, `Esc` to go back. Select, Reject, Skip and
+  Undo work in the grid too.
+- **Open folder in the sidebar**: the opened folder with its `Selection` and `Rejected` folders and
+  photo counts. Click one to browse it as a grid.
+- **Open dialog shows photos** (`Ctrl+O`): pick a photo to open its folder at that photo, or press
+  Open with nothing selected to open the folder shown.
+- Selecting a photo while looking at `Rejected` moves it to the opened folder's `Selection`.
 
 ---
 
@@ -64,6 +79,7 @@ two apps downscaling to different on-screen sizes. Orientation was checked with 
 | Zoom in / out                   | `Ctrl+=` / `Ctrl+-`, or mouse wheel |
 | Fullscreen                      | `F` or `F11`, `Esc` to leave |
 | Filmstrip / folders / info      | `F6` / `F7` / `I` |
+| Grid view                       | `G`, `Esc` to leave |
 | Open folder / refresh           | `Ctrl+O` / `F5` |
 | Show file in Explorer           | `Ctrl+E` |
 | Settings                        | `Ctrl+,` |
@@ -106,3 +122,9 @@ dotnet publish PictureCurator.csproj -c Release -r win-x64 --self-contained true
 
 The `dist` folder is self-contained: no .NET install is needed on the target machine. The exe needs
 the five native WPF DLLs that sit next to it.
+
+Tests (file safety, helpers, and UI tests that drive the built app on a temp folder):
+
+```powershell
+dotnet test tests/PictureCurator.Tests
+```

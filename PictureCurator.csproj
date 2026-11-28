@@ -13,7 +13,7 @@
     <AssemblyName>PictureCurator</AssemblyName>
     <RootNamespace>PictureCurator</RootNamespace>
     <Product>Picture Curator</Product>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <TieredPGO>true</TieredPGO>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
