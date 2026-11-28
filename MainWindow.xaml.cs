@@ -344,47 +344,25 @@ namespace PictureCurator
             else OpenFolder(n.Path, grid: true);
         }
 
-        /// <summary>Placeholder file name in the Open dialog; pressing Open with it opens the folder being shown.</summary>
-        public const string OpenThisFolder = "Open this folder";
+        public const string OpenDialogTitle = "Open a folder of photos: press Open with nothing selected to open the folder you're in";
 
         /// <summary>
-        /// The Windows folder picker hides files, so this uses the file dialog: the photos are visible while
-        /// browsing. Picking a photo opens its folder at that photo; pressing Open on the placeholder name
-        /// opens the folder the dialog is showing.
+        /// The Windows Open dialog with photos visible. Open with nothing selected opens the folder being shown, at any
+        /// depth; a selected or double-clicked folder is gone into; picking a photo opens its folder at that photo.
         /// </summary>
         void PickFolder()
         {
-            var dlg = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = "Open a folder of photos: pick a photo, or press Open to use this folder",
-                Filter = PhotoFilter(),
-                FileName = OpenThisFolder,
-                CheckFileExists = false,
-                CheckPathExists = true,
-                ValidateNames = false,
-                DereferenceLinks = true,
-            };
             string start = _root ?? _folder;
-            if (start != null && Directory.Exists(start)) dlg.InitialDirectory = start;
-            if (dlg.ShowDialog(this) != true) return;
-            var (folder, file) = ResolvePicked(dlg.FileName);
+            var (folder, file) = PhotoFolderPicker.Show(new WindowInteropHelper(this).Handle, OpenDialogTitle, start, PhotoFilters());
             if (folder != null) OpenFolder(folder, file);
         }
 
-        /// <summary>Open-dialog filter: every photo type the app reads, then all files.</summary>
-        public static string PhotoFilter() =>
-            "Photos|" + string.Join(";", Formats.ImageExtensions.OrderBy(e => e, StringComparer.OrdinalIgnoreCase).Select(e => "*" + e)) +
-            "|All files|*.*";
-
-        /// <summary>What the Open dialog returned → (folder to open, photo to start on or null).</summary>
-        public static (string Folder, string File) ResolvePicked(string picked)
+        /// <summary>Open-dialog filters: every photo type the app reads, then all files.</summary>
+        public static (string Name, string Spec)[] PhotoFilters() => new[]
         {
-            if (string.IsNullOrWhiteSpace(picked)) return (null, null);
-            if (File.Exists(picked)) return (Path.GetDirectoryName(picked), picked);
-            if (Directory.Exists(picked)) return (picked, null);
-            string dir = Path.GetDirectoryName(picked); // the placeholder name, or anything typed that isn't there
-            return dir != null && Directory.Exists(dir) ? (dir, null) : (null, null);
-        }
+            ("Photos", string.Join(";", Formats.ImageExtensions.OrderBy(e => e, StringComparer.OrdinalIgnoreCase).Select(e => "*" + e))),
+            ("All files", "*.*"),
+        };
 
         void OnDrop(object sender, DragEventArgs e)
         {

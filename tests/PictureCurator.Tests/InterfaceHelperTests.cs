@@ -89,30 +89,38 @@ namespace PictureCurator.Tests
         }
 
         [Fact]
-        public void Open_dialog_result_opens_the_folder_or_starts_on_the_picked_photo()
+        public void Open_with_nothing_selected_opens_the_folder_shown_otherwise_the_dialog_handles_it()
         {
             string dir = TestSupport.NewTempDir("pick");
             try
             {
-                string photo = System.IO.Path.Combine(dir, "IMG_1.jpg");
+                string parent = System.IO.Path.Combine(dir, "Trip");
+                string child = System.IO.Path.Combine(parent, "Day 1");
+                System.IO.Directory.CreateDirectory(child);
+                string photo = System.IO.Path.Combine(parent, "IMG_1.jpg");
                 System.IO.File.WriteAllText(photo, "x");
-                Assert.Equal((dir, photo), PictureCurator.MainWindow.ResolvePicked(photo));
-                Assert.Equal((dir, (string)null), PictureCurator.MainWindow.ResolvePicked(System.IO.Path.Combine(dir, PictureCurator.MainWindow.OpenThisFolder)));
-                Assert.Equal((dir, (string)null), PictureCurator.MainWindow.ResolvePicked(dir));
-                Assert.Equal(((string)null, (string)null), PictureCurator.MainWindow.ResolvePicked(System.IO.Path.Combine(dir, "missing", "x")));
-                Assert.Equal(((string)null, (string)null), PictureCurator.MainWindow.ResolvePicked(""));
+
+                // nothing selected → the folder shown, even one that has subfolders
+                Assert.Equal(parent, PictureCurator.Core.PhotoFolderPicker.FolderForOpen("", null, parent));
+                Assert.Equal(parent, PictureCurator.Core.PhotoFolderPicker.FolderForOpen(null, parent + "\\", parent));
+                // a selected folder is gone into, a selected or typed photo is opened, by the dialog itself
+                Assert.Null(PictureCurator.Core.PhotoFolderPicker.FolderForOpen("", child, parent));
+                Assert.Null(PictureCurator.Core.PhotoFolderPicker.FolderForOpen("IMG_1.jpg", photo, parent));
+                Assert.Null(PictureCurator.Core.PhotoFolderPicker.FolderForOpen("IMG_1.jpg", null, parent));
+                // a virtual location such as This PC has no folder to open
+                Assert.Null(PictureCurator.Core.PhotoFolderPicker.FolderForOpen("", null, null));
             }
             finally { TestSupport.TryDelete(dir); }
         }
 
         [Fact]
-        public void Open_dialog_filter_lists_raw_and_jpeg_first_then_all_files()
+        public void Open_dialog_filter_lists_photo_types_then_all_files()
         {
-            string f = PictureCurator.MainWindow.PhotoFilter();
-            Assert.StartsWith("Photos|", f);
-            Assert.Contains("*.cr3", f);
-            Assert.Contains("*.jpg", f);
-            Assert.EndsWith("|All files|*.*", f);
+            var f = PictureCurator.MainWindow.PhotoFilters();
+            Assert.Equal("Photos", f[0].Name);
+            Assert.Contains("*.cr3", f[0].Spec);
+            Assert.Contains("*.jpg", f[0].Spec);
+            Assert.Equal(("All files", "*.*"), f[^1]);
         }
 
         [Fact]

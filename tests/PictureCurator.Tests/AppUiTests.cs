@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Media;
 using Xunit;
@@ -279,6 +280,237 @@ namespace PictureCurator.Tests
 
             app.PressKey(AppSession.VK_ESCAPE);
             AppSession.WaitUntil(() => app.IsShown("PhotoGrid"), "Esc goes back to the grid");
+        }
+
+        static AutomationElement DialogListItem(AutomationElement dialog, string name) =>
+            AppSession.WaitFor(() => dialog.FindFirst(TreeScope.Descendants, new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                    new PropertyCondition(AutomationElement.NameProperty, name))),
+                TimeSpan.FromSeconds(10), $"\"{name}\" in the dialog list");
+
+        /// <summary>The dialog's own Open button, clicked like a user (its left part, not the drop-down arrow).</summary>
+        static void ClickDialogOpen(AutomationElement dialog) =>
+            AppSession.MouseClick(AppSession.WaitFor(() => dialog.FindFirst(TreeScope.Children,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "1")), TimeSpan.FromSeconds(10), "dialog Open button"), 0.3);
+
+        /// <summary>Selects an item in the dialog list with a real click, as a user does.</summary>
+        static void Select(AutomationElement item)
+        {
+            AppSession.MouseClick(item);
+            Thread.Sleep(300);
+        }
+
+        static string SelectedNames(AutomationElement dialog) => string.Join(", ",
+            dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))
+                .Cast<AutomationElement>()
+                .Where(i => i.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var p) && ((SelectionItemPattern)p).Current.IsSelected)
+                .Select(i => i.Current.Name)
+                .Where(n => !n.StartsWith("Photos (", StringComparison.Ordinal) && !n.StartsWith("All files", StringComparison.Ordinal))); // file-type list
+
+        /// <summary>Real mouse only, like a user: click a folder + Open, or double-click it, then Open with nothing clicked.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Real_clicks_go_into_a_folder_then_Open_opens_the_folder_shown(bool doubleClick)
+        {
+            string sub = Path.Combine(_dir, "Day 2");
+            Directory.CreateDirectory(sub);
+            TestSupport.WriteJpeg(sub, "B_001.jpg", 600, 400, Colors.Teal);
+            string parent = Path.GetDirectoryName(_dir);
+
+            using var app = new AppSession(parent);
+            AppSession.WaitUntil(() => app.Text("FolderText").Contains(Path.GetFileName(parent)), "parent folder open");
+
+            app.Click("OpenButton");
+            var dialog = app.FindOwnedWindow(PictureCurator.MainWindow.OpenDialogTitle);
+            string selectedInside = null;
+            try
+            {
+                var lisbon = DialogListItem(dialog, "2026-10 Lisbon");
+                if (doubleClick) AppSession.MouseDoubleClick(lisbon);
+                else { AppSession.MouseClick(lisbon); Thread.Sleep(300); ClickDialogOpen(dialog); }
+                DialogListItem(dialog, "Day 2");
+                DialogListItem(dialog, "A_001.jpg");
+                Thread.Sleep(800);
+                selectedInside = SelectedNames(dialog);
+                ClickDialogOpen(dialog);
+                AppSession.WaitUntil(() => app.Text("FileNameText") == "A_001.jpg",
+                    $"Lisbon opened; inside Lisbon the dialog had selected: [{selectedInside}]");
+            }
+            catch
+            {
+                try { ((WindowPattern)dialog.GetCurrentPattern(WindowPattern.Pattern)).Close(); } catch { }
+                throw;
+            }
+            Assert.Contains("2026-10 Lisbon", app.Text("FolderText"));
+        }
+
+        [Fact]
+        public void Open_dialog_goes_into_a_selected_folder_then_Open_with_nothing_selected_opens_it()
+        {
+            // the folder to open has its own subfolder, so it is not the innermost one
+            string sub = Path.Combine(_dir, "Day 2");
+            Directory.CreateDirectory(sub);
+            TestSupport.WriteJpeg(sub, "B_001.jpg", 600, 400, Colors.Teal);
+            string parent = Path.GetDirectoryName(_dir);
+
+            using var app = new AppSession(parent);
+            AppSession.WaitUntil(() => app.Text("FolderText").Contains(Path.GetFileName(parent)), "parent folder open");
+
+            app.Click("OpenButton");
+            var dialog = app.FindOwnedWindow(PictureCurator.MainWindow.OpenDialogTitle);
+            try
+            {
+                Select(DialogListItem(dialog, "2026-10 Lisbon"));
+                ClickDialogOpen(dialog);                 // selected folder → go inside
+                DialogListItem(dialog, "Day 2");         // now showing Lisbon, its subfolder and photos
+                DialogListItem(dialog, "A_001.jpg");
+                Assert.DoesNotContain("Lisbon", app.Text("FolderText")); // going inside did not open it yet
+                ClickDialogOpen(dialog);                 // nothing selected → open the folder shown
+            }
+            catch
+            {
+                try { ((WindowPattern)dialog.GetCurrentPattern(WindowPattern.Pattern)).Close(); } catch { }
+                throw;
+            }
+
+            app.WaitText("FileNameText", "A_001.jpg");
+            Assert.Equal("1 of 5", app.Text("PositionText"));
+            Assert.Contains("2026-10 Lisbon", app.Text("FolderText"));
+        }
+
+        /// <summary>
+        /// Going up from a subfolder makes Windows highlight the folder you came from. That is not the user's choice:
+        /// nothing should be selected, and Open opens the folder shown instead of going back into the subfolder.
+        /// </summary>
+        [Theory]
+        [InlineData("up-button")]
+        [InlineData("alt-up")]
+        [InlineData("backspace")]
+        [InlineData("address-bar")]
+        [InlineData("back-button")]
+        public void Open_after_going_up_opens_the_folder_shown_not_the_one_Windows_highlights(string how)
+        {
+            string sub = Path.Combine(_dir, "Day 2");
+            Directory.CreateDirectory(sub);
+            TestSupport.WriteJpeg(sub, "B_001.jpg", 600, 400, Colors.Teal);
+
+            using var app = new AppSession(sub);
+            app.WaitText("FileNameText", "B_001.jpg");
+
+            app.Click("OpenButton");
+            var dialog = app.FindOwnedWindow(PictureCurator.MainWindow.OpenDialogTitle);
+            string selected = null;
+            try
+            {
+                DialogListItem(dialog, "B_001.jpg");
+                // focus the file list without selecting anything: click its empty bottom-right corner
+                var list = AppSession.WaitFor(() => TreeWalker.ControlViewWalker.GetParent(DialogListItem(dialog, "B_001.jpg")),
+                    TimeSpan.FromSeconds(5), "dialog file list");
+                AppSession.MouseClick(list, 0.95, 0.92);
+                Assert.Equal("", SelectedNames(dialog));
+                var hwnd = new IntPtr(dialog.Current.NativeWindowHandle);
+                switch (how)
+                {
+                    case "up-button":
+                        AppSession.MouseClick(AppSession.WaitFor(() => dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                            .Cast<AutomationElement>().FirstOrDefault(b => b.Current.Name.StartsWith("Up to", StringComparison.Ordinal)), TimeSpan.FromSeconds(10), "Up button"));
+                        break;
+                    case "alt-up": AppSession.SendChord(hwnd, AppSession.VK_MENU, AppSession.VK_UP); break;
+                    case "backspace": AppSession.SendChord(hwnd, AppSession.VK_BACK); break;
+                    case "back-button":
+                        // go up, into Day 2 again, then Back
+                        AppSession.SendChord(hwnd, AppSession.VK_MENU, AppSession.VK_UP);
+                        AppSession.MouseDoubleClick(DialogListItem(dialog, "Day 2"));
+                        DialogListItem(dialog, "B_001.jpg");
+                        Thread.Sleep(500);
+                        AppSession.MouseClick(AppSession.WaitFor(() => dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                            .Cast<AutomationElement>().FirstOrDefault(b => b.Current.Name.StartsWith("Back to", StringComparison.Ordinal)), TimeSpan.FromSeconds(10), "Back button"));
+                        break;
+                    case "folder-tree":
+                        AppSession.MouseClick(AppSession.WaitFor(() => dialog.FindAll(TreeScope.Descendants, new AndCondition(
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem),
+                                new PropertyCondition(AutomationElement.NameProperty, "2026-10 Lisbon"))).Cast<AutomationElement>().FirstOrDefault(),
+                            TimeSpan.FromSeconds(10), "Lisbon in the folder tree"), 0.6);
+                        break;
+                    case "address-bar":
+                        AppSession.MouseClick(AppSession.WaitFor(() => dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "2026-10 Lisbon"))
+                            .Cast<AutomationElement>().FirstOrDefault(e => e.Current.ControlType != ControlType.ListItem && e.Current.ControlType != ControlType.TreeItem && e.Current.ControlType != ControlType.Edit),
+                            TimeSpan.FromSeconds(10), "Lisbon in the address bar"), 0.4);
+                        break;
+                }
+                DialogListItem(dialog, "Day 2");
+                DialogListItem(dialog, "A_001.jpg");
+                Thread.Sleep(1000); // let Windows highlight the folder it came from (and the app clear it)
+                selected = SelectedNames(dialog);
+                ClickDialogOpen(dialog);
+                AppSession.WaitUntil(() => app.Text("FileNameText") == "A_001.jpg",
+                    $"Lisbon opened after going up by {how}; the dialog had selected: [{selected}]");
+            }
+            catch
+            {
+                try { ((WindowPattern)dialog.GetCurrentPattern(WindowPattern.Pattern)).Close(); } catch { }
+                throw;
+            }
+
+            app.WaitText("FileNameText", "A_001.jpg");
+            Assert.Equal("1 of 5", app.Text("PositionText"));
+        }
+
+        /// <summary>A photo clicked in one folder must not be what Open picks after moving to another folder.</summary>
+        [Fact]
+        public void Open_after_clicking_a_photo_then_going_up_opens_the_folder_shown()
+        {
+            string sub = Path.Combine(_dir, "Day 2");
+            Directory.CreateDirectory(sub);
+            TestSupport.WriteJpeg(sub, "B_001.jpg", 600, 400, Colors.Teal);
+
+            using var app = new AppSession(sub);
+            app.WaitText("FileNameText", "B_001.jpg");
+            app.Click("OpenButton");
+            var dialog = app.FindOwnedWindow(PictureCurator.MainWindow.OpenDialogTitle);
+            try
+            {
+                Select(DialogListItem(dialog, "B_001.jpg"));
+                AppSession.SendChord(new IntPtr(dialog.Current.NativeWindowHandle), AppSession.VK_MENU, AppSession.VK_UP);
+                DialogListItem(dialog, "Day 2");
+                DialogListItem(dialog, "A_001.jpg");
+                Thread.Sleep(800);
+                ClickDialogOpen(dialog);
+                AppSession.WaitUntil(() => app.Text("FileNameText") == "A_001.jpg", "Lisbon opened, not the photo clicked in Day 2");
+            }
+            catch
+            {
+                try { ((WindowPattern)dialog.GetCurrentPattern(WindowPattern.Pattern)).Close(); } catch { }
+                throw;
+            }
+            Assert.Equal("1 of 5", app.Text("PositionText"));
+        }
+
+        [Fact]
+        public void Open_dialog_opens_a_selected_photo()
+        {
+            string parent = Path.GetDirectoryName(_dir);
+            using var app = new AppSession(parent);
+            AppSession.WaitUntil(() => app.Text("FolderText").Contains(Path.GetFileName(parent)), "parent folder open");
+
+            app.Click("OpenButton");
+            var dialog = app.FindOwnedWindow(PictureCurator.MainWindow.OpenDialogTitle);
+            try
+            {
+                Select(DialogListItem(dialog, "2026-10 Lisbon"));
+                ClickDialogOpen(dialog);
+                Select(DialogListItem(dialog, "A_003.jpg"));
+                ClickDialogOpen(dialog);
+            }
+            catch
+            {
+                try { ((WindowPattern)dialog.GetCurrentPattern(WindowPattern.Pattern)).Close(); } catch { }
+                throw;
+            }
+
+            app.WaitText("FileNameText", "A_003.jpg");
+            Assert.Equal("3 of 5", app.Text("PositionText"));
         }
 
         [Fact]

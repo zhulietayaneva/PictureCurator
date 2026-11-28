@@ -105,6 +105,45 @@ namespace PictureCurator.Tests
             else throw new InvalidOperationException($"{e.Current.AutomationId} cannot be clicked");
         }
 
+        /// <summary>A real left click at a point inside the element (fraction of its width), moving focus like a user's click.</summary>
+        public static void MouseClick(AutomationElement e, double xFraction = 0.5, double yFraction = 0.5)
+        {
+            var r = e.Current.BoundingRectangle;
+            SetCursorPos((int)(r.X + r.Width * xFraction), (int)(r.Y + r.Height * yFraction));
+            Thread.Sleep(150);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, IntPtr.Zero);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, IntPtr.Zero);
+        }
+
+        /// <summary>Real keyboard input to a window: presses the keys in order, then releases them in reverse.</summary>
+        public static void SendChord(IntPtr hwnd, params ushort[] vks)
+        {
+            WaitUntil(() => { SetForegroundWindow(hwnd); return GetForegroundWindow() == hwnd; }, "window in the foreground for key input", 4000);
+            INPUT Key(ushort vk, bool up) => new INPUT { type = 1, ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u : 0u } };
+            foreach (var vk in vks) { SendInput(1, new[] { Key(vk, false) }, Marshal.SizeOf<INPUT>()); Thread.Sleep(40); }
+            for (int i = vks.Length - 1; i >= 0; i--) { SendInput(1, new[] { Key(vks[i], true) }, Marshal.SizeOf<INPUT>()); Thread.Sleep(40); }
+            Thread.Sleep(150);
+        }
+
+        public const ushort VK_MENU = 0x12, VK_UP = 0x26, VK_BACK = 0x08;
+
+        /// <summary>A real double click in the middle of the element.</summary>
+        public static void MouseDoubleClick(AutomationElement e)
+        {
+            var r = e.Current.BoundingRectangle;
+            SetCursorPos((int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2));
+            Thread.Sleep(150);
+            for (int i = 0; i < 2; i++)
+            {
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, IntPtr.Zero);
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, IntPtr.Zero);
+                Thread.Sleep(60);
+            }
+        }
+
+        const uint MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_LEFTUP = 0x4;
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extra);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
