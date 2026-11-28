@@ -9,7 +9,7 @@ namespace PictureCurator.Core
     {
         Select, Reject, Skip, Next, Previous, Undo, First, Last,
         ToggleZoom, ZoomIn, ZoomOut, Fullscreen, ToggleFilmstrip, ToggleSidebar, ToggleInfo,
-        OpenFolder, Refresh, ShowInExplorer, Settings,
+        OpenFolder, Refresh, ShowInExplorer, Settings, ToggleGrid,
     }
 
     public readonly struct Gesture : IEquatable<Gesture>
@@ -109,6 +109,7 @@ namespace PictureCurator.Core
             new Entry { Id = CommandId.ToggleFilmstrip, Name = "Show / hide filmstrip",      Default = "F6" },
             new Entry { Id = CommandId.ToggleSidebar,   Name = "Show / hide folders",        Default = "F7" },
             new Entry { Id = CommandId.ToggleInfo,      Name = "Show / hide info (EXIF)",    Default = "I" },
+            new Entry { Id = CommandId.ToggleGrid,      Name = "Grid view / single photo",   Default = "G" },
             new Entry { Id = CommandId.OpenFolder,      Name = "Open folder",                Default = "Ctrl+O" },
             new Entry { Id = CommandId.Refresh,         Name = "Refresh folder",             Default = "F5" },
             new Entry { Id = CommandId.ShowInExplorer,  Name = "Show file in Explorer",      Default = "Ctrl+E" },

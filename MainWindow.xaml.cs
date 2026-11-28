@@ -37,13 +37,20 @@ namespace PictureCurator
         string _folder;          // folder being shown
         string _root;            // folder that owns Selection/Rejected (parent when reviewing one of them)
         int _index = -1;
-        int _selCount, _rejCount;
+        int _selCount, _rejCount, _rootCount;
         int _openGeneration, _infoRequest;
         bool _syncingFilmstrip;
         bool _fullscreen;
         WindowState _preFullscreenState;
         PhotoItem _watchedThumbItem;
-        FolderNode _recentHeader;
+        FolderNode _recentHeader, _openHeader;
+        ObservableCollection<FolderNode> _treeRoots;
+        string _sessionKey;      // root|selection|rejected the "Open folder" sidebar section was built for
+        bool _gridMode;
+        int _gridCols = 1;
+        double _gridCellWidth;
+        readonly ObservableCollection<GridRow> _gridRows = new ObservableCollection<GridRow>();
+        PhotoItem _marked;       // photo whose IsCurrent is set
         ScrollViewer _filmScroll;
 
         // Opt-in timing trace (set PICTURECURATOR_TRACE=1) used for performance testing.
@@ -66,13 +73,14 @@ namespace PictureCurator
             InitializeComponent();
 
             FolderNode.SettingsProvider = () => S;
-            FolderNode.CountProvider = p => Eq(p, SelectionDir) ? _selCount : Eq(p, RejectedDir) ? _rejCount : (int?)null;
+            FolderNode.CountProvider = p => Eq(p, SelectionDir) ? _selCount : Eq(p, RejectedDir) ? _rejCount : Eq(p, _root) ? _rootCount : (int?)null;
             _keys = CommandCatalog.BuildMap(S);
             _thumbs = new ThumbnailService(Dispatcher);
             _pre = new Preloader(2); // 2 parallel RAW decodes stay ahead of fast culling; more only costs memory
             _pre.Completed += (item, img, err) => Dispatcher.BeginInvoke(new Action(() => OnDecoded(item, img, err)));
 
             Filmstrip.ItemsSource = _items;
+            PhotoGrid.ItemsSource = _gridRows;
             Viewer.ViewChanged += UpdateZoomText;
             Viewer.FitBoxChanged += () =>
             {
@@ -170,57 +178,82 @@ namespace PictureCurator
 
         // ================================================================== folders
 
-        async void OpenFolder(string path, string selectFile = null)
+        /// <summary>
+        /// The folder that owns the Selection / Rejected destinations for <paramref name="path"/>. The current
+        /// root's own Selection and Rejected keep that root, so a photo selected while looking at Rejected goes
+        /// to root\Selection, never to Rejected\Selection.
+        /// </summary>
+        public static string ResolveRoot(string path, string currentRoot, string selectionName, string rejectedName)
+        {
+            if (currentRoot != null &&
+                (Eq(path, currentRoot) || Eq(path, Path.Combine(currentRoot, selectionName)) || Eq(path, Path.Combine(currentRoot, rejectedName))))
+                return currentRoot;
+            string trimmed = path.TrimEnd('\\');
+            string name = Path.GetFileName(trimmed);
+            string parent = Path.GetDirectoryName(trimmed);
+            return parent != null && (Eq(name, selectionName) || Eq(name, rejectedName)) ? parent : path;
+        }
+
+        /// <param name="grid">true: show the folder as a grid; false: single photo; null: keep the current view.</param>
+        async void OpenFolder(string path, string selectFile = null, bool? grid = null)
         {
             try { path = Path.GetFullPath(path); } catch { }
             if (path.Length > 3) path = path.TrimEnd('\\');
-            if (!Directory.Exists(path)) { ShowError("Folder not found: " + path); return; }
+            string root = ResolveRoot(path, _root, S.SelectionFolderName, S.RejectedFolderName);
+            bool review = !Eq(root, path);
+            // root\Selection and root\Rejected can be browsed before the first move creates them
+            if (!Directory.Exists(path) && !(review && Directory.Exists(root))) { ShowError("Folder not found: " + path); return; }
 
             int gen = ++_openGeneration;
-            string name = Path.GetFileName(path);
-            string parent = Path.GetDirectoryName(path);
-            bool review = parent != null &&
-                          (Eq(name, S.SelectionFolderName) || Eq(name, S.RejectedFolderName));
-            string root = review ? parent : path;
 
             List<PhotoItem> list;
-            int sel, rej;
+            int sel, rej, rootCount;
             try
             {
                 var settings = S;
-                (list, sel, rej) = await Task.Run(() => (
-                    FolderScanner.Scan(path, settings),
-                    FolderScanner.CountPhotos(Path.Combine(root, settings.SelectionFolderName), settings),
-                    FolderScanner.CountPhotos(Path.Combine(root, settings.RejectedFolderName), settings)));
+                (list, sel, rej, rootCount) = await Task.Run(() =>
+                {
+                    var l = FolderScanner.Scan(path, settings);
+                    return (l,
+                        FolderScanner.CountPhotos(Path.Combine(root, settings.SelectionFolderName), settings),
+                        FolderScanner.CountPhotos(Path.Combine(root, settings.RejectedFolderName), settings),
+                        review ? FolderScanner.CountPhotos(root, settings) : l.Count);
+                });
             }
             catch (Exception ex) { ShowError("Could not read folder: " + ex.Message); return; }
             if (gen != _openGeneration) return; // a newer request won
 
             _folder = path;
-            if (S.ShowFilmstrip && !_fullscreen) FilmstripHost.Visibility = Visibility.Visible;
+            if (grid.HasValue) _gridMode = grid.Value;
             _root = root;
-            _selCount = sel; _rejCount = rej;
+            _selCount = sel; _rejCount = rej; _rootCount = rootCount;
             _thumbs.Reset();
             _pre.Clear();
             _infoCache.Clear();
             if (_watchedThumbItem != null) { _watchedThumbItem.PropertyChanged -= OnWatchedThumbChanged; _watchedThumbItem = null; }
 
+            if (_marked != null) { _marked.IsCurrent = false; _marked = null; }
             _syncingFilmstrip = true;
+            _items.CollectionChanged -= Items_CollectionChanged;
             _items = new ObservableCollection<PhotoItem>(list);
+            _items.CollectionChanged += Items_CollectionChanged;
             Filmstrip.ItemsSource = _items;
             _syncingFilmstrip = false;
             _index = -1;
 
-            S.LastFolder = path;
-            S.AddRecent(path);
+            S.LastFolder = root;
+            S.AddRecent(root);
             RefreshRecent();
+            RefreshOpenFolderSection();
             SaveSoon();
 
             SetBreadcrumbs(path);
+            ApplyPanels();
+            RebuildGrid(force: true);
             ReviewTag.Visibility = review ? Visibility.Visible : Visibility.Collapsed;
             if (review)
             {
-                bool inSel = Eq(name, S.SelectionFolderName);
+                bool inSel = Eq(path, SelectionDir);
                 ReviewText.Text = inSel
                     ? $"Reviewing {S.SelectionFolderName} · Reject moves to {S.RejectedFolderName}"
                     : $"Reviewing {S.RejectedFolderName} · Select moves to {S.SelectionFolderName}";
@@ -239,7 +272,7 @@ namespace PictureCurator
 
         void BuildFolderTree()
         {
-            var roots = new ObservableCollection<FolderNode>();
+            var roots = _treeRoots = new ObservableCollection<FolderNode>();
 
             var quick = FolderNode.Header("Quick access");
             void AddQuick(string p, string label, string glyph)
@@ -286,10 +319,29 @@ namespace PictureCurator
                 _recentHeader.Children.Add(FolderNode.Folder(r, null, ""));
         }
 
+        /// <summary>Top sidebar section: the open folder, expanded, with its Selection and Rejected folders.</summary>
+        void RefreshOpenFolderSection()
+        {
+            if (_treeRoots == null || _root == null) return;
+            string key = $"{_root}|{SelectionDir}|{RejectedDir}".ToLowerInvariant();
+            if (key == _sessionKey) return;
+            _sessionKey = key;
+            if (_openHeader == null)
+            {
+                _openHeader = FolderNode.Header("Open folder");
+                _treeRoots.Insert(0, _openHeader);
+            }
+            _openHeader.Children.Clear();
+            _openHeader.Children.Add(FolderNode.SessionRoot(_root, SelectionDir, RejectedDir));
+            FolderNode.RefreshCounts();
+        }
+
+        /// <summary>A folder picked in the sidebar opens as a grid so its contents can be looked over.</summary>
         void FolderTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
         {
-            if (e.NewValue is FolderNode n && n.Path != null && !Eq(n.Path.TrimEnd('\\'), _folder?.TrimEnd('\\')))
-                OpenFolder(n.Path);
+            if (e.NewValue is not FolderNode n || n.Path == null) return;
+            if (Eq(n.Path, _folder)) SetGridMode(true);
+            else OpenFolder(n.Path, grid: true);
         }
 
         void PickFolder()
@@ -317,6 +369,7 @@ namespace PictureCurator
             if (_items.Count == 0)
             {
                 _index = -1;
+                if (_marked != null) { _marked.IsCurrent = false; _marked = null; }
                 _pre.SetWanted(Array.Empty<PhotoItem>(), previous);
                 ShowFolderDone();
                 UpdateTexts();
@@ -330,6 +383,8 @@ namespace PictureCurator
             Filmstrip.SelectedIndex = index;
             _syncingFilmstrip = false;
             CenterFilmstrip(index);
+            if (_marked != item) { if (_marked != null) _marked.IsCurrent = false; item.IsCurrent = true; _marked = item; }
+            ScrollGridToCurrent();
 
             var wanted = new List<PhotoItem> { item };
             for (int k = 1; k <= S.PreloadAhead && index + k < _items.Count; k++) wanted.Add(_items[index + k]);
@@ -457,7 +512,6 @@ namespace PictureCurator
             SelCountText.Text = _selCount.ToString("N0");
             RejCountText.Text = _rejCount.ToString("N0");
             RemainingCountText.Text = _items.Count.ToString("N0");
-            UpdateProgress();
             UpdateHudText();
             Title = c != null ? $"{c.FileName} — Picture Curator" : "Picture Curator";
             bool has = c != null;
@@ -466,18 +520,6 @@ namespace PictureCurator
             EmptyState.Visibility = _folder == null ? Visibility.Visible : Visibility.Collapsed;
             ZoomPill.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
             UpdateZoomText();
-        }
-
-        /// <summary>The 3 px line under the title bar: share selected, rejected and still to go.</summary>
-        void UpdateProgress()
-        {
-            bool reviewing = _root != null && !Eq(_root, _folder); // inside Selection/Rejected the parts overlap
-            int total = _selCount + _rejCount + _items.Count;
-            ProgressLine.Visibility = _folder == null || reviewing || total == 0 ? Visibility.Hidden : Visibility.Visible;
-            ProgSelCol.Width = new GridLength(_selCount, GridUnitType.Star);
-            ProgRejCol.Width = new GridLength(_rejCount, GridUnitType.Star);
-            ProgRestCol.Width = new GridLength(total == 0 ? 1 : _items.Count, GridUnitType.Star);
-            ProgressLine.ToolTip = $"{_selCount:N0} selected · {_rejCount:N0} rejected · {_items.Count:N0} to go";
         }
 
         void UpdateZoomText()
@@ -652,10 +694,13 @@ namespace PictureCurator
         {
             if (Eq(fromDir, SelectionDir)) _selCount--;
             if (Eq(fromDir, RejectedDir)) _rejCount--;
+            if (Eq(fromDir, _root)) _rootCount--;
             if (Eq(toDir, SelectionDir)) _selCount++;
             if (Eq(toDir, RejectedDir)) _rejCount++;
+            if (Eq(toDir, _root)) _rootCount++;
             _selCount = Math.Max(0, _selCount);
             _rejCount = Math.Max(0, _rejCount);
+            _rootCount = Math.Max(0, _rootCount);
             FolderNode.RefreshCounts();
         }
 
@@ -667,6 +712,17 @@ namespace PictureCurator
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key == Key.Escape && _fullscreen) { ToggleFullscreen(); e.Handled = true; return; }
             if (key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleFullscreen(); e.Handled = true; return; }
+            if (!_fullscreen && _folder != null && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                if (_gridMode && (key == Key.Up || key == Key.Down))
+                {
+                    int to = _index + (key == Key.Up ? -_gridCols : _gridCols);
+                    if (to >= 0 && to < _items.Count) Navigate(to);
+                    e.Handled = true; return;
+                }
+                if (_gridMode && key == Key.Return && Current != null) { if (!e.IsRepeat) SetGridMode(false); e.Handled = true; return; }
+                if (!_gridMode && key == Key.Escape) { SetGridMode(true); e.Handled = true; return; }
+            }
 
             if (_keys.TryGetValue(new Gesture(key, Keyboard.Modifiers), out var cmd))
             {
@@ -703,6 +759,7 @@ namespace PictureCurator
                 case CommandId.ToggleFilmstrip: S.ShowFilmstrip = !S.ShowFilmstrip; ApplyPanels(); SaveSoon(); break;
                 case CommandId.ToggleSidebar: S.ShowSidebar = !S.ShowSidebar; ApplyPanels(); SaveSoon(); break;
                 case CommandId.ToggleInfo: S.ShowInfoPanel = !S.ShowInfoPanel; ApplyPanels(); SaveSoon(); break;
+                case CommandId.ToggleGrid: if (_folder != null) SetGridMode(!_gridMode); else ApplyPanels(); break;
                 case CommandId.OpenFolder: PickFolder(); break;
                 case CommandId.Refresh: if (_folder != null) OpenFolder(_folder, Current?.Path); break;
                 case CommandId.ShowInExplorer:
@@ -717,7 +774,9 @@ namespace PictureCurator
             bool fs = _fullscreen;
             TopBar.Visibility = fs ? Visibility.Collapsed : Visibility.Visible;
             ActionBar.Visibility = fs ? Visibility.Collapsed : Visibility.Visible;
-            FilmstripHost.Visibility = !fs && S.ShowFilmstrip && _folder != null ? Visibility.Visible : Visibility.Collapsed;
+            bool grid = !fs && _gridMode && _folder != null;
+            GridHost.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
+            FilmstripHost.Visibility = !fs && !grid && S.ShowFilmstrip && _folder != null ? Visibility.Visible : Visibility.Collapsed;
             bool side = !fs && S.ShowSidebar;
             Sidebar.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
             SidebarSplitter.Visibility = Sidebar.Visibility;
@@ -729,7 +788,7 @@ namespace PictureCurator
             ZoomPill.Opacity = fs ? 0 : 1;
             ZoomPill.IsHitTestVisible = !fs;
             Hud.Visibility = fs ? Visibility.Visible : Visibility.Collapsed;
-            if (!fs) { ProgressLine.BeginAnimation(OpacityProperty, null); ProgressLine.Opacity = 1; }
+
             var chrome = WindowChrome.GetWindowChrome(this);
             if (chrome != null) chrome.CaptionHeight = fs ? 0 : 44;
             UpdateWindowFrame();
@@ -737,6 +796,7 @@ namespace PictureCurator
             SidebarToggle.IsChecked = S.ShowSidebar;
             FilmstripToggle.IsChecked = S.ShowFilmstrip;
             InfoToggle.IsChecked = S.ShowInfoPanel;
+            GridToggle.IsChecked = grid;
             if ((S.ShowInfoPanel || fs) && Current != null) LoadInfo(Current);
             if (FilmstripHost.Visibility == Visibility.Visible && _index >= 0)
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => CenterFilmstrip(_index)));
@@ -748,6 +808,7 @@ namespace PictureCurator
             // sizes a normal borderless window to the whole monitor instead.
             if (!_fullscreen)
             {
+                _gridMode = false; // fullscreen is for looking at one photo
                 _fullscreen = true;
                 _preFullscreenState = WindowState;
                 _preFullscreenBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
@@ -885,6 +946,7 @@ namespace PictureCurator
             if (sender == SidebarToggle && on != S.ShowSidebar) Execute(CommandId.ToggleSidebar);
             else if (sender == FilmstripToggle && on != S.ShowFilmstrip) Execute(CommandId.ToggleFilmstrip);
             else if (sender == InfoToggle && on != S.ShowInfoPanel) Execute(CommandId.ToggleInfo);
+            else if (sender == GridToggle && on != (_gridMode && _folder != null)) Execute(CommandId.ToggleGrid);
         }
 
         void SidebarSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -905,6 +967,93 @@ namespace PictureCurator
             if (_filmScroll == null) _filmScroll = FindChild<ScrollViewer>(Filmstrip);
             if (_filmScroll == null) return;
             _filmScroll.ScrollToHorizontalOffset(_filmScroll.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        }
+
+        // ================================================================== grid view
+
+        /// <summary>One row of the grid. Rows (not cells) are the list items so the grid stays virtualized.</summary>
+        public sealed class GridRow
+        {
+            public GridRow(List<PhotoItem> items, double w, double h) { Items = items; CellWidth = w; CellHeight = h; }
+            public List<PhotoItem> Items { get; }
+            public double CellWidth { get; }
+            public double CellHeight { get; }
+        }
+
+        const double GridTargetCell = 190;
+
+        void SetGridMode(bool on)
+        {
+            if (_fullscreen && on) ToggleFullscreen();
+            _gridMode = on;
+            ApplyPanels();
+            if (on)
+            {
+                RebuildGrid(force: true);
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ScrollGridToCurrent));
+            }
+            else if (Current != null) Navigate(_index);
+            UpdateTexts();
+        }
+
+        void Items_CollectionChanged(object sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => RebuildGrid();
+
+        void PhotoGrid_SizeChanged(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) RebuildGrid(); }
+
+        /// <summary>
+        /// Lays the photos out in rows that fill the width. Rows that did not change are kept, so moving a
+        /// photo out does not reset the scroll position.
+        /// </summary>
+        void RebuildGrid(bool force = false)
+        {
+            if (!_gridMode || _fullscreen) return;
+            double avail = PhotoGrid.ActualWidth - PhotoGrid.Padding.Left - PhotoGrid.Padding.Right - SystemParameters.VerticalScrollBarWidth - 2;
+            if (avail <= 0) avail = Math.Max(400, ViewerHost.ActualWidth - 40);
+            int cols = Math.Max(1, (int)(avail / GridTargetCell));
+            double w = Math.Floor(avail / cols);
+            double h = Math.Round(w * 0.78 + 24);
+            bool sizeChanged = cols != _gridCols || Math.Abs(w - _gridCellWidth) > 0.5;
+            _gridCols = cols;
+            _gridCellWidth = w;
+
+            var rows = new List<GridRow>();
+            for (int i = 0; i < _items.Count; i += cols)
+                rows.Add(new GridRow(_items.Skip(i).Take(cols).ToList(), w, h));
+            if (force || sizeChanged) _gridRows.Clear();
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (i >= _gridRows.Count) _gridRows.Add(rows[i]);
+                else if (!_gridRows[i].Items.SequenceEqual(rows[i].Items)) _gridRows[i] = rows[i];
+            }
+            while (_gridRows.Count > rows.Count) _gridRows.RemoveAt(_gridRows.Count - 1);
+
+            if (_items.Count == 0 && _folder != null)
+            {
+                string name = Path.GetFileName(_folder);
+                GridEmptyText.Text = !Eq(_root, _folder) ? $"No photos in {name} yet."
+                    : _selCount + _rejCount > 0 ? $"All photos in this folder are sorted.\n\n{_selCount} selected   ·   {_rejCount} rejected"
+                    : "No photos in this folder.";
+                GridEmptyText.Visibility = Visibility.Visible;
+            }
+            else GridEmptyText.Visibility = Visibility.Collapsed;
+        }
+
+        void ScrollGridToCurrent()
+        {
+            if (!_gridMode || _index < 0 || _gridCols <= 0) return;
+            int r = _index / _gridCols;
+            if (r < _gridRows.Count) PhotoGrid.ScrollIntoView(_gridRows[r]);
+        }
+
+        /// <summary>Click picks a photo; double-click opens it as a single photo.</summary>
+        void GridCell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is not PhotoItem item) return;
+            int i = _items.IndexOf(item);
+            if (i < 0) return;
+            if (i != _index) Navigate(i);
+            if (e.ClickCount >= 2) SetGridMode(false);
             e.Handled = true;
         }
 
@@ -936,7 +1085,6 @@ namespace PictureCurator
                 Hud.IsHitTestVisible = true;
                 var a = new DoubleAnimation(1, TimeSpan.FromMilliseconds(150));
                 Hud.BeginAnimation(OpacityProperty, a);
-                ProgressLine.BeginAnimation(OpacityProperty, a);
             }
             _hudTimer.Stop();
             _hudTimer.Start();
@@ -955,7 +1103,6 @@ namespace PictureCurator
             }
             var a = new DoubleAnimation(0, TimeSpan.FromMilliseconds(400));
             Hud.BeginAnimation(OpacityProperty, a);
-            ProgressLine.BeginAnimation(OpacityProperty, a);
         }
 
         // ================================================================== custom title bar

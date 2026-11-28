@@ -54,6 +54,19 @@
             </Setter>
         </Style>
 
+        <!-- grid row: no selection visuals of its own, the cells show which photo is current -->
+        <Style x:Key="GridRowItem" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SectionLabel" TargetType="TextBlock">
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -141,6 +154,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ToggleButton x:Name="GridToggle" Style="{StaticResource IconButton}" Content="&#xE80A;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
+                                  WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Grid view (G)" Margin="0,0,2,0" />
                     <ToggleButton x:Name="InfoToggle" Style="{StaticResource IconButton}" Content="&#xE946;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
                                   WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Info / EXIF (I)" />
                     <ToggleButton x:Name="FilmstripToggle" Style="{StaticResource IconButton}" Content="&#xE90E;" Checked="PanelToggle_Changed" Unchecked="PanelToggle_Changed"
@@ -159,18 +174,6 @@
                 </StackPanel>
             </Grid>
         </Border>
-
-        <!-- ======================================================== progress line -->
-        <Grid x:Name="ProgressLine" Grid.Row="1" Height="3" Background="{StaticResource RemainingBrush}"
-              ToolTip="Selected · rejected · still to go">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="ProgSelCol" Width="0*" />
-                <ColumnDefinition x:Name="ProgRejCol" Width="0*" />
-                <ColumnDefinition x:Name="ProgRestCol" Width="1*" />
-            </Grid.ColumnDefinitions>
-            <Rectangle Fill="{StaticResource SelectBrush}" />
-            <Rectangle Grid.Column="1" Fill="{StaticResource RejectBrush}" />
-        </Grid>
 
         <!-- ======================================================== main area -->
         <Grid Grid.Row="2">
@@ -202,7 +205,7 @@
                                            Foreground="{Binding TextBrush}" FontSize="{Binding FontSize}" FontWeight="{Binding Weight}" />
                                 <Border Grid.Column="2" Visibility="{Binding CountVisibility}" Background="{Binding CountBackground}"
                                         CornerRadius="9" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding CountText}" Foreground="{Binding GlyphBrush}" FontSize="11" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding CountText}" Foreground="{Binding CountBrush}" FontSize="11" FontWeight="SemiBold" />
                                 </Border>
                             </Grid>
                         </HierarchicalDataTemplate>
@@ -245,6 +248,58 @@
                                 Click="ZoomIn_Click" ToolTip="Zoom in (Ctrl+=)" />
                     </StackPanel>
                 </Border>
+
+                <!-- grid view: rows of thumbnails (rows keep it virtualized); covers the loupe, its badge and zoom pill -->
+                <Grid x:Name="GridHost" Visibility="Collapsed" Background="{StaticResource ViewerBrush}">
+                    <ListBox x:Name="PhotoGrid" Background="Transparent" BorderThickness="0" Padding="10,10,2,10"
+                             ItemContainerStyle="{StaticResource GridRowItem}" Focusable="False"
+                             SizeChanged="PhotoGrid_SizeChanged"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible"
+                             ScrollViewer.CanContentScroll="True"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                             VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="Cell" Padding="4" Background="Transparent" Cursor="Hand" ToolTip="{Binding Path}"
+                                                    Width="{Binding DataContext.CellWidth, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                    Height="{Binding DataContext.CellHeight, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                    MouseLeftButtonDown="GridCell_MouseLeftButtonDown">
+                                                <Border x:Name="Ring" CornerRadius="8" BorderThickness="2" BorderBrush="Transparent"
+                                                        Background="#FF1A1B1D" Padding="6,6,6,4">
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding FileName}" FontSize="11.5" Margin="2,5,2,0"
+                                                                   Foreground="{StaticResource DimTextBrush}" TextTrimming="CharacterEllipsis"
+                                                                   HorizontalAlignment="Center" />
+                                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    </DockPanel>
+                                                </Border>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="Cell" Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Ring" Property="Background" Value="#FF242528" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                    <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                                    <Setter TargetName="Ring" Property="Background" Value="#FF22303C" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock x:Name="GridEmptyText" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{StaticResource DimTextBrush}" FontSize="14" TextAlignment="Center" />
+                </Grid>
 
                 <!-- feedback after a move -->
                 <Border x:Name="Toast" Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,22"

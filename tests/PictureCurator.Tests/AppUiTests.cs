@@ -206,6 +206,81 @@ namespace PictureCurator.Tests
             Assert.Equal("1", app.Text("SelCountText"));
         }
 
+        static AutomationElement TreeItem(AppSession app, string name) =>
+            AppSession.WaitFor(() => app.Find("FolderTree").FindFirst(TreeScope.Descendants, new AndCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem),
+                    new PropertyCondition(AutomationElement.NameProperty, name))),
+                TimeSpan.FromSeconds(8), $"sidebar item \"{name}\"");
+
+        static void Pick(AutomationElement treeItem) =>
+            ((SelectionItemPattern)treeItem.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+
+        [Fact]
+        public void Sidebar_lists_the_open_folder_with_its_Selection_and_Rejected_folders()
+        {
+            using var app = new AppSession(_dir);
+            app.WaitText("FileNameText", "A_001.jpg");
+
+            TreeItem(app, "2026-10 Lisbon");
+            TreeItem(app, "Rejected");
+            var selection = TreeItem(app, "Selection"); // listed before the first move creates it
+
+            Pick(selection);
+            AppSession.WaitUntil(() => app.IsShown("PhotoGrid"), "Selection opens as a grid");
+            app.WaitText("GridEmptyText", "No photos in Selection yet.");
+            Assert.False(Directory.Exists(Path.Combine(_dir, "Selection")), "looking at Selection must not create it");
+
+            Pick(TreeItem(app, "2026-10 Lisbon"));
+            app.WaitText("FileNameText", "A_001.jpg");
+            Assert.True(app.IsShown("PhotoGrid"), "the open folder opens as a grid too");
+            Assert.Equal("1 of 5", app.Text("PositionText"));
+        }
+
+        [Fact]
+        public void Select_inside_Rejected_moves_to_the_open_folders_Selection()
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, "Rejected"));
+            File.Move(Path.Combine(_dir, "A_005.jpg"), Rej("A_005.jpg"));
+
+            using var app = new AppSession(_dir);
+            app.WaitText("FileNameText", "A_001.jpg");
+
+            Pick(TreeItem(app, "Rejected"));
+            app.WaitText("FileNameText", "A_005.jpg");
+            Assert.StartsWith("Reviewing Rejected", app.Text("ReviewText"));
+
+            app.Click("SelectButton");
+            AppSession.WaitUntil(() => File.Exists(Sel("A_005.jpg")), "A_005.jpg in 2026-10 Lisbon\\Selection");
+            Assert.False(Directory.Exists(Path.Combine(_dir, "Rejected", "Selection")), "no Selection folder inside Rejected");
+            app.WaitText("SelCountText", "1");
+            app.WaitText("RejCountText", "0");
+        }
+
+        [Fact]
+        public void G_shows_a_grid_where_decisions_still_work_and_Enter_opens_the_photo()
+        {
+            using var app = new AppSession(_dir);
+            app.WaitText("FileNameText", "A_001.jpg");
+            Assert.False(app.IsShown("PhotoGrid"));
+
+            app.PressKey(AppSession.VK_G);
+            AppSession.WaitUntil(() => app.IsShown("PhotoGrid"), "grid shown");
+            Assert.Null(app.TryFind("Filmstrip")); // the grid replaces the filmstrip
+
+            app.PressKey(AppSession.VK_RIGHT);
+            app.WaitText("PositionText", "2 of 5");
+            app.PressKey(AppSession.VK_P);
+            AppSession.WaitUntil(() => File.Exists(Sel("A_002.jpg")), "P selects the highlighted photo");
+            app.WaitText("FileNameText", "A_003.jpg");
+
+            app.PressKey(AppSession.VK_RETURN);
+            AppSession.WaitUntil(() => !app.IsShown("PhotoGrid"), "Enter opens the single photo");
+            app.WaitText("FileNameText", "A_003.jpg");
+
+            app.PressKey(AppSession.VK_ESCAPE);
+            AppSession.WaitUntil(() => app.IsShown("PhotoGrid"), "Esc goes back to the grid");
+        }
+
         [Fact]
         public void The_app_writes_only_to_its_isolated_settings_folder()
         {

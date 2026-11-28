@@ -142,7 +142,8 @@ namespace PictureCurator.Tests
             Thread.Sleep(200);
         }
 
-        public const ushort VK_SPACE = 0x20, VK_ESCAPE = 0x1B, VK_RIGHT = 0x27, VK_LEFT = 0x25, VK_P = 0x50, VK_X = 0x58, VK_F = 0x46, VK_I = 0x49;
+        public const ushort VK_SPACE = 0x20, VK_ESCAPE = 0x1B, VK_RIGHT = 0x27, VK_LEFT = 0x25, VK_P = 0x50, VK_X = 0x58, VK_F = 0x46, VK_I = 0x49,
+                            VK_G = 0x47, VK_RETURN = 0x0D;
 
         public WindowVisualState WindowState =>
             ((WindowPattern)Window.GetCurrentPattern(WindowPattern.Pattern)).Current.WindowVisualState;

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -72,6 +73,27 @@ namespace PictureCurator.Tests
             Assert.Equal("Ctrl+=", g.Display);
             Assert.Equal("→", Gesture.Parse("Right").Display);
             Assert.Equal("—", default(Gesture).Display);
+        }
+
+        [Theory]
+        [InlineData(@"D:\Shoot\Rejected", @"D:\Shoot", @"D:\Shoot")]            // browsing Rejected keeps the open folder
+        [InlineData(@"D:\Shoot\Selection", @"D:\Shoot", @"D:\Shoot")]
+        [InlineData(@"D:\Shoot\rejected\", @"D:\Shoot", @"D:\Shoot")]           // case and trailing slash
+        [InlineData(@"D:\Shoot", @"D:\Shoot", @"D:\Shoot")]
+        [InlineData(@"D:\Shoot\Rejected", null, @"D:\Shoot")]                   // opened directly: its parent owns it
+        [InlineData(@"D:\Other", @"D:\Shoot", @"D:\Other")]                     // a different folder becomes the root
+        [InlineData(@"D:\Shoot\Day 2", @"D:\Shoot", @"D:\Shoot\Day 2")]
+        public void Destinations_always_belong_to_the_open_folder(string path, string currentRoot, string expected)
+        {
+            Assert.Equal(expected, PictureCurator.MainWindow.ResolveRoot(path, currentRoot, "Selection", "Rejected"));
+        }
+
+        [Fact]
+        public void Grid_toggle_has_a_default_key_that_clashes_with_nothing()
+        {
+            var defaults = CommandCatalog.All.Select(e => e.Default).ToList();
+            Assert.Equal("G", CommandCatalog.All.Single(e => e.Id == CommandId.ToggleGrid).Default);
+            Assert.Equal(defaults.Count, defaults.Distinct().Count());
         }
     }
 }
