@@ -4,7 +4,17 @@ A fast, minimal Windows 11 photo-culling app. Open a folder, look at each photo 
 resolution, press **P** to move it into `Selection`, **X** to move it into `Rejected`, or skip it.
 No catalogues, imports, editing, accounts or network access.
 
-**Launch:** `dist\PictureCurator.exe` (or the *Picture Curator* shortcut in the `Launchers` folder).
+## Download
+
+**[⬇ Download Picture Curator for Windows (zip, ~75 MB)](https://github.com/zhulietayaneva/PictureCurator/releases/latest/download/PictureCurator-v1.0-win-x64.zip)**
+
+1. Right-click the downloaded zip → **Extract All**.
+2. Open the extracted folder and double-click **PictureCurator.exe**. No install needed.
+3. If Windows shows "Windows protected your PC", click **More info → Run anyway** (the app isn't code-signed).
+
+To view RAW files such as CR3, install the free **Raw Image Extension** from the Microsoft Store.
+All versions are on the [Releases page](https://github.com/zhulietayaneva/PictureCurator/releases).
+
 You can also pass a folder or a photo on the command line, or drag a folder onto the window.
 
 ---
