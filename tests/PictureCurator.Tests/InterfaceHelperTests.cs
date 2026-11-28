@@ -89,6 +89,33 @@ namespace PictureCurator.Tests
         }
 
         [Fact]
+        public void Open_dialog_result_opens_the_folder_or_starts_on_the_picked_photo()
+        {
+            string dir = TestSupport.NewTempDir("pick");
+            try
+            {
+                string photo = System.IO.Path.Combine(dir, "IMG_1.jpg");
+                System.IO.File.WriteAllText(photo, "x");
+                Assert.Equal((dir, photo), PictureCurator.MainWindow.ResolvePicked(photo));
+                Assert.Equal((dir, (string)null), PictureCurator.MainWindow.ResolvePicked(System.IO.Path.Combine(dir, PictureCurator.MainWindow.OpenThisFolder)));
+                Assert.Equal((dir, (string)null), PictureCurator.MainWindow.ResolvePicked(dir));
+                Assert.Equal(((string)null, (string)null), PictureCurator.MainWindow.ResolvePicked(System.IO.Path.Combine(dir, "missing", "x")));
+                Assert.Equal(((string)null, (string)null), PictureCurator.MainWindow.ResolvePicked(""));
+            }
+            finally { TestSupport.TryDelete(dir); }
+        }
+
+        [Fact]
+        public void Open_dialog_filter_lists_raw_and_jpeg_first_then_all_files()
+        {
+            string f = PictureCurator.MainWindow.PhotoFilter();
+            Assert.StartsWith("Photos|", f);
+            Assert.Contains("*.cr3", f);
+            Assert.Contains("*.jpg", f);
+            Assert.EndsWith("|All files|*.*", f);
+        }
+
+        [Fact]
         public void Grid_toggle_has_a_default_key_that_clashes_with_nothing()
         {
             var defaults = CommandCatalog.All.Select(e => e.Default).ToList();
